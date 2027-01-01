@@ -1,0 +1,20 @@
+# Locked native Windows Python 3.13 environment for WoodNest MVP v1.0
+annotated-types==0.9.0
+colorama==0.4.6
+ezdxf==1.4.5
+fonttools==4.69.1
+iniconfig==2.3.1
+numpy==2.6.0
+packaging==26.4
+packingsolver==0.1.1558
+pluggy==1.7.0
+psutil==7.2.2
+pydantic==2.14.4
+pydantic_core==2.50.5
+Pygments==2.21.1
+pyparsing==3.3.4
+pytest==9.2.0
+shapely==2.2.0
+svgelements==1.9.6
+typing-inspection==0.4.5
+typing_extensions==4.16.0

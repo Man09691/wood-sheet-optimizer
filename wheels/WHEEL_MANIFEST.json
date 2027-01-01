@@ -1,0 +1,12 @@
+{
+  "package": "packingsolver",
+  "version": "0.1.1558",
+  "license": "MIT",
+  "platform": "win_amd64",
+  "python_abi_tag": "cp312-abi3-win_amd64",
+  "wheel_filename": "packingsolver-0.1.1558-cp312-abi3-win_amd64.whl",
+  "size_bytes": 5491498,
+  "sha256": "980b5a73a0e122f6eaea95cabb76bb2ae5f2004b7e2022e099ed20de6127a858",
+  "pypi_url": "https://files.pythonhosted.org/packages/75/0c/0ef9e921e3c2f589d4f0445287d41543817a500f9aa64810d5fee4f922d0/packingsolver-0.1.1558-cp312-abi3-win_amd64.whl",
+  "requires_python": ">=3.12"
+}

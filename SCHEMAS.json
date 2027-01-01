@@ -161,6 +161,7 @@
           "type": "string",
           "enum": [
             "oversize_part",
+            "sheet_exceeds_bed",
             "cnc_clearance_below_bit",
             "open_contour",
             "unreachable_feature",
