@@ -48,7 +48,7 @@
     },
     "StockSheet": {
       "type": "object",
-      "required": ["sheet_id", "name", "width_mm", "height_mm", "quantity", "use_first"],
+      "required": ["sheet_id", "name", "width_mm", "height_mm", "quantity", "use_first", "grain_axis"],
       "properties": {
         "sheet_id": { "type": "string", "minLength": 1 },
         "name": { "type": "string", "minLength": 1 },
@@ -56,6 +56,7 @@
         "height_mm": { "type": "number", "exclusiveMinimum": 0 },
         "quantity": { "type": "integer", "minimum": 1 },
         "use_first": { "type": "boolean", "default": false },
+        "grain_axis": { "type": "string", "enum": ["X", "Y", "NONE"] },
         "cost_inr": { "type": ["number", "null"], "minimum": 0 }
       },
       "additionalProperties": false
@@ -103,8 +104,10 @@
         "label",
         "source_mode",
         "char_group_id",
+        "sign_name",
         "piece_index",
         "quantity",
+        "grain_angle_deg",
         "width_mm",
         "height_mm",
         "area_mm2",
@@ -118,8 +121,10 @@
         "label": { "type": "string", "minLength": 1 },
         "source_mode": { "type": "string", "enum": ["font_text", "dxf", "svg"] },
         "char_group_id": { "type": ["string", "null"] },
+        "sign_name": { "type": ["string", "null"] },
         "piece_index": { "type": "integer", "minimum": 0 },
         "quantity": { "type": "integer", "minimum": 1 },
+        "grain_angle_deg": { "type": "number", "enum": [0, 90, 180, 270], "default": 0 },
         "width_mm": { "type": "number", "exclusiveMinimum": 0 },
         "height_mm": { "type": "number", "exclusiveMinimum": 0 },
         "area_mm2": { "type": "number", "exclusiveMinimum": 0 },
@@ -144,6 +149,39 @@
         "repair_log": {
           "type": "array",
           "items": { "type": "string" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "PreFlightIssue": {
+      "type": "object",
+      "required": ["code", "severity", "part_id", "message"],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "oversize_part",
+            "cnc_clearance_below_bit",
+            "open_contour",
+            "unreachable_feature",
+            "missing_glyph",
+            "unit_unconfirmed"
+          ]
+        },
+        "severity": { "type": "string", "enum": ["blocker", "warning"] },
+        "part_id": { "type": ["string", "null"] },
+        "message": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "PreFlightReport": {
+      "type": "object",
+      "required": ["can_solve", "issues"],
+      "properties": {
+        "can_solve": { "type": "boolean" },
+        "issues": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/PreFlightIssue" }
         }
       },
       "additionalProperties": false
@@ -184,6 +222,7 @@
         "instance_id",
         "part_id",
         "label",
+        "sign_name",
         "sheet_index",
         "x_mm",
         "y_mm",
@@ -195,6 +234,7 @@
         "instance_id": { "type": "string", "minLength": 1 },
         "part_id": { "type": "string", "minLength": 1 },
         "label": { "type": "string", "minLength": 1 },
+        "sign_name": { "type": ["string", "null"] },
         "sheet_index": { "type": "integer", "minimum": 0 },
         "x_mm": { "type": "number" },
         "y_mm": { "type": "number" },
@@ -210,7 +250,12 @@
       "properties": {
         "warning_type": {
           "type": "string",
-          "enum": ["small_part_vacuum_shift", "loose_waste_ring", "unreachable_internal_corner"]
+          "enum": [
+            "small_part_vacuum_shift",
+            "loose_waste_ring",
+            "unreachable_internal_corner",
+            "unreachable_hole_or_slot"
+          ]
         },
         "severity": { "type": "string", "enum": ["warning", "info"] },
         "sheet_index": { "type": "integer", "minimum": 0 },
@@ -226,6 +271,7 @@
       "required": [
         "passed",
         "dxf_export_allowed",
+        "validation_chord_tol_mm",
         "requested_count",
         "placed_count",
         "unplaced_count",
@@ -238,6 +284,7 @@
       "properties": {
         "passed": { "type": "boolean" },
         "dxf_export_allowed": { "type": "boolean" },
+        "validation_chord_tol_mm": { "type": "number", "const": 0.005 },
         "requested_count": { "type": "integer", "minimum": 0 },
         "placed_count": { "type": "integer", "minimum": 0 },
         "unplaced_count": { "type": "integer", "minimum": 0 },
@@ -258,6 +305,8 @@
         "sheet_index",
         "stock_sheet_id",
         "sheet_name",
+        "is_offcut",
+        "grain_axis",
         "width_mm",
         "height_mm",
         "margin_mm",
@@ -273,6 +322,8 @@
         "sheet_index": { "type": "integer", "minimum": 0 },
         "stock_sheet_id": { "type": "string" },
         "sheet_name": { "type": "string" },
+        "is_offcut": { "type": "boolean" },
+        "grain_axis": { "type": "string", "enum": ["X", "Y", "NONE"] },
         "width_mm": { "type": "number" },
         "height_mm": { "type": "number" },
         "margin_mm": { "type": "number" },
@@ -303,28 +354,57 @@
     "KpiSummary": {
       "type": "object",
       "required": [
-        "sheets_used",
+        "new_full_sheets_used",
+        "offcut_sheets_used",
+        "total_sheets_used",
         "gross_utilization_pct",
         "net_utilization_pct",
         "waste_pct",
         "last_sheet_used_length_mm",
         "largest_reusable_offcut_w_mm",
         "largest_reusable_offcut_h_mm",
+        "estimated_extra_full_sheets_needed",
         "total_cost_inr",
         "solve_wall_time_sec",
         "peak_ram_mb"
       ],
       "properties": {
-        "sheets_used": { "type": "integer", "minimum": 0 },
+        "new_full_sheets_used": { "type": "integer", "minimum": 0 },
+        "offcut_sheets_used": { "type": "integer", "minimum": 0 },
+        "total_sheets_used": { "type": "integer", "minimum": 0 },
         "gross_utilization_pct": { "type": "number" },
         "net_utilization_pct": { "type": "number" },
         "waste_pct": { "type": "number" },
         "last_sheet_used_length_mm": { "type": "number" },
         "largest_reusable_offcut_w_mm": { "type": "number" },
         "largest_reusable_offcut_h_mm": { "type": "number" },
+        "estimated_extra_full_sheets_needed": { "type": "integer", "minimum": 0 },
         "total_cost_inr": { "type": ["number", "null"] },
         "solve_wall_time_sec": { "type": "number" },
         "peak_ram_mb": { "type": "number" }
+      },
+      "additionalProperties": false
+    },
+    "NestCandidateOption": {
+      "type": "object",
+      "required": ["strategy", "solver_objective", "kpis", "sheets", "unplaced_parts", "validation", "warnings"],
+      "properties": {
+        "strategy": { "type": "string", "enum": ["with_offcuts", "full_sheets_only"] },
+        "solver_objective": { "type": "string", "enum": ["bin_packing", "knapsack_fallback"] },
+        "kpis": { "$ref": "#/$defs/KpiSummary" },
+        "sheets": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/SheetResult" }
+        },
+        "unplaced_parts": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/UnplacedPart" }
+        },
+        "validation": { "$ref": "#/$defs/ValidationReport" },
+        "warnings": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/SafetyWarning" }
+        }
       },
       "additionalProperties": false
     },
@@ -334,6 +414,10 @@
         "job_id",
         "status",
         "kerf_notice",
+        "cam_disclaimer",
+        "preflight",
+        "selected_strategy",
+        "candidates",
         "kpis",
         "sheets",
         "unplaced_parts",
@@ -344,9 +428,24 @@
         "job_id": { "type": "string", "minLength": 1 },
         "status": {
           "type": "string",
-          "enum": ["completed", "partial", "timeout", "memory_limit", "crashed"]
+          "enum": [
+            "completed",
+            "partial_knapsack",
+            "preflight_blocked",
+            "cancelled",
+            "timeout",
+            "memory_limit",
+            "crashed"
+          ]
         },
         "kerf_notice": { "type": "string" },
+        "cam_disclaimer": { "type": "string" },
+        "preflight": { "$ref": "#/$defs/PreFlightReport" },
+        "selected_strategy": { "type": "string", "enum": ["with_offcuts", "full_sheets_only"] },
+        "candidates": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/NestCandidateOption" }
+        },
         "kpis": { "$ref": "#/$defs/KpiSummary" },
         "sheets": {
           "type": "array",
@@ -367,7 +466,7 @@
   },
   "examples": {
     "NestJobRequest": {
-      "job_name": "signage_letters_batch_01",
+      "job_name": "shree_ram_signage_01",
       "machine": {
         "preset": "cnc_router",
         "bed_width_mm": 2500.0,
@@ -384,12 +483,23 @@
       },
       "stock_sheets": [
         {
+          "sheet_id": "offcut_ply_18_01",
+          "name": "Leftover Strip 900x600",
+          "width_mm": 900.0,
+          "height_mm": 600.0,
+          "quantity": 1,
+          "use_first": true,
+          "grain_axis": "X",
+          "cost_inr": 0.0
+        },
+        {
           "sheet_id": "ply_18_full",
           "name": "18mm Plywood 8x4 ft",
           "width_mm": 2440.0,
           "height_mm": 1220.0,
           "quantity": 5,
           "use_first": false,
+          "grain_axis": "X",
           "cost_inr": 2400.0
         }
       ],
@@ -399,8 +509,10 @@
           "label": "O",
           "source_mode": "font_text",
           "char_group_id": "grp_O_0",
+          "sign_name": "SHREE RAM",
           "piece_index": 0,
           "quantity": 12,
+          "grain_angle_deg": 0,
           "width_mm": 291.0,
           "height_mm": 310.23,
           "area_mm2": 45475.9,
@@ -423,15 +535,25 @@
     "NestJobResponse": {
       "job_id": "job_20270101_001",
       "status": "completed",
-      "kerf_notice": "Exported DXF contains exact 1:1 finished part outlines. Apply tool kerf compensation in your CAM software.",
+      "kerf_notice": "Exported DXF ($INSUNITS=4, mm) contains exact 1:1 finished part outlines. Apply tool kerf compensation in your CAM software.",
+      "cam_disclaimer": "ezdxf round-trip verifies geometry math only; verify in your CAM software and run an air cut or scrap cut before production.",
+      "preflight": {
+        "can_solve": true,
+        "issues": []
+      },
+      "selected_strategy": "full_sheets_only",
+      "candidates": [],
       "kpis": {
-        "sheets_used": 2,
+        "new_full_sheets_used": 2,
+        "offcut_sheets_used": 0,
+        "total_sheets_used": 2,
         "gross_utilization_pct": 46.7,
         "net_utilization_pct": 49.1,
         "waste_pct": 53.3,
         "last_sheet_used_length_mm": 1820.5,
         "largest_reusable_offcut_w_mm": 589.5,
         "largest_reusable_offcut_h_mm": 1190.0,
+        "estimated_extra_full_sheets_needed": 0,
         "total_cost_inr": 4800.0,
         "solve_wall_time_sec": 10.017,
         "peak_ram_mb": 155.5
@@ -441,6 +563,7 @@
       "validation": {
         "passed": true,
         "dxf_export_allowed": true,
+        "validation_chord_tol_mm": 0.005,
         "requested_count": 77,
         "placed_count": 77,
         "unplaced_count": 0,
