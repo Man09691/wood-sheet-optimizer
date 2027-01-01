@@ -318,6 +318,8 @@
         "gross_utilization_pct",
         "net_utilization_pct",
         "waste_pct",
+        "largest_offcut_x_mm",
+        "largest_offcut_y_mm",
         "largest_offcut_w_mm",
         "largest_offcut_h_mm",
         "placements"
@@ -335,6 +337,8 @@
         "gross_utilization_pct": { "type": "number" },
         "net_utilization_pct": { "type": "number" },
         "waste_pct": { "type": "number" },
+        "largest_offcut_x_mm": { "type": "number" },
+        "largest_offcut_y_mm": { "type": "number" },
         "largest_offcut_w_mm": { "type": "number" },
         "largest_offcut_h_mm": { "type": "number" },
         "placements": {

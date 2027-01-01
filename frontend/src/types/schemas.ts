@@ -154,6 +154,8 @@ export interface SheetResult {
   gross_utilization_pct: number;
   net_utilization_pct: number;
   waste_pct: number;
+  largest_offcut_x_mm: number;
+  largest_offcut_y_mm: number;
   largest_offcut_w_mm: number;
   largest_offcut_h_mm: number;
   placements: Placement[];

@@ -1,4 +1,5 @@
 import React from "react";
+import { Plus, Trash2 } from "lucide-react";
 import type { GrainAxis, StockSheet } from "../types/schemas";
 
 interface StockPanelProps {
@@ -11,8 +12,7 @@ export const StockPanel: React.FC<StockPanelProps> = ({
   onChangeSheets,
 }) => {
   const updateAt = (idx: number, patch: Partial<StockSheet>) => {
-    const next = sheets.map((s, i) => (i === idx ? { ...s, ...patch } : s));
-    onChangeSheets(next);
+    onChangeSheets(sheets.map((s, i) => (i === idx ? { ...s, ...patch } : s)));
   };
 
   const addFullSheet = () => {
@@ -53,59 +53,61 @@ export const StockPanel: React.FC<StockPanelProps> = ({
   };
 
   return (
-    <section className="rounded-lg border border-slate-800 bg-slate-900 p-3">
-      <div className="mb-2 flex items-center justify-between">
-        <h2 className="text-xs font-bold uppercase tracking-wider text-slate-300">
-          2. Stock &amp; Offcuts
-        </h2>
+    <div className="flex flex-1 flex-col min-h-0">
+      <div className="flex items-center justify-between border-b border-[var(--wn-border)] px-3 py-2.5">
+        <span className="text-xs font-semibold uppercase tracking-wider text-[var(--wn-text-muted)]">
+          Sheets &amp; Leftover Offcuts
+        </span>
         <div className="flex gap-1.5">
           <button
             type="button"
             onClick={addOffcut}
-            className="rounded border border-emerald-700/60 bg-emerald-950/50 px-2 py-0.5 text-[11px] font-medium text-emerald-300 hover:bg-emerald-900/50"
+            className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-400 transition hover:bg-emerald-500/20"
           >
-            + Add Offcut
+            <Plus className="h-3.5 w-3.5" />
+            Offcut
           </button>
           <button
             type="button"
             onClick={addFullSheet}
-            className="rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-200 hover:bg-slate-700"
+            className="inline-flex items-center gap-1 rounded border border-[var(--wn-border)] bg-[var(--wn-bg-elevated)] px-2.5 py-1 text-xs font-medium text-[var(--wn-text)] transition hover:border-[var(--wn-border-strong)]"
           >
-            + Add Sheet
+            <Plus className="h-3.5 w-3.5" />
+            Sheet
           </button>
         </div>
       </div>
 
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-1 flex-col gap-2.5 overflow-y-auto scroll-smooth p-3 studio-scroll">
         {sheets.map((s, idx) => (
           <div
             key={s.sheet_id}
-            className={`rounded border p-2 text-xs ${
+            className={`rounded-md border p-3 text-[13px] transition ${
               s.use_first
-                ? "border-emerald-700/50 bg-emerald-950/20"
-                : "border-slate-800 bg-slate-950"
+                ? "border-emerald-500/40 bg-emerald-500/5"
+                : "border-[var(--wn-border)] bg-[var(--wn-bg-elevated)]"
             }`}
           >
-            <div className="mb-1.5 flex items-center justify-between gap-2">
+            <div className="mb-2 flex items-center justify-between gap-2">
               <input
                 type="text"
                 value={s.name}
                 onChange={(e) => updateAt(idx, { name: e.target.value })}
-                className="w-full rounded border border-slate-800 bg-slate-900 px-1.5 py-0.5 font-medium text-slate-100"
+                className="min-w-0 flex-1 rounded border border-[var(--wn-border)] bg-[var(--wn-bg-panel)] px-2.5 py-1.5 text-[13px] font-medium text-[var(--wn-text)] outline-none focus:border-amber-500"
               />
               <button
                 type="button"
                 disabled={sheets.length <= 1}
                 onClick={() => removeAt(idx)}
                 title="Remove stock row"
-                className="rounded px-1.5 py-0.5 text-slate-400 hover:bg-rose-950 hover:text-rose-300 disabled:opacity-30"
+                className="rounded p-1.5 text-[var(--wn-text-muted)] transition hover:bg-rose-500/15 hover:text-rose-400 disabled:opacity-30"
               >
-                &times;
+                <Trash2 className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="grid grid-cols-4 gap-1.5 text-[11px]">
-              <label className="text-slate-400">
+            <div className="grid grid-cols-4 gap-2 text-xs">
+              <label className="text-[var(--wn-text-muted)]">
                 W (mm)
                 <input
                   type="number"
@@ -114,10 +116,10 @@ export const StockPanel: React.FC<StockPanelProps> = ({
                   onChange={(e) =>
                     updateAt(idx, { width_mm: Math.max(1, Number(e.target.value) || 1) })
                   }
-                  className="mt-0.5 w-full rounded border border-slate-800 bg-slate-900 px-1.5 py-0.5 text-slate-100"
+                  className="mt-1 w-full rounded border border-[var(--wn-border)] bg-[var(--wn-bg-panel)] px-2 py-1.5 font-mono text-[13px] tabular-nums text-[var(--wn-text)] outline-none focus:border-amber-500"
                 />
               </label>
-              <label className="text-slate-400">
+              <label className="text-[var(--wn-text-muted)]">
                 H (mm)
                 <input
                   type="number"
@@ -126,22 +128,24 @@ export const StockPanel: React.FC<StockPanelProps> = ({
                   onChange={(e) =>
                     updateAt(idx, { height_mm: Math.max(1, Number(e.target.value) || 1) })
                   }
-                  className="mt-0.5 w-full rounded border border-slate-800 bg-slate-900 px-1.5 py-0.5 text-slate-100"
+                  className="mt-1 w-full rounded border border-[var(--wn-border)] bg-[var(--wn-bg-panel)] px-2 py-1.5 font-mono text-[13px] tabular-nums text-[var(--wn-text)] outline-none focus:border-amber-500"
                 />
               </label>
-              <label className="text-slate-400">
+              <label className="text-[var(--wn-text-muted)]">
                 Qty
                 <input
                   type="number"
                   min={1}
                   value={s.quantity}
                   onChange={(e) =>
-                    updateAt(idx, { quantity: Math.max(1, Math.round(Number(e.target.value) || 1)) })
+                    updateAt(idx, {
+                      quantity: Math.max(1, Math.round(Number(e.target.value) || 1)),
+                    })
                   }
-                  className="mt-0.5 w-full rounded border border-slate-800 bg-slate-900 px-1.5 py-0.5 text-slate-100"
+                  className="mt-1 w-full rounded border border-[var(--wn-border)] bg-[var(--wn-bg-panel)] px-2 py-1.5 font-mono text-[13px] tabular-nums text-[var(--wn-text)] outline-none focus:border-amber-500"
                 />
               </label>
-              <label className="text-slate-400">
+              <label className="text-[var(--wn-text-muted)]">
                 Cost (&#8377;)
                 <input
                   type="number"
@@ -150,20 +154,20 @@ export const StockPanel: React.FC<StockPanelProps> = ({
                   onChange={(e) =>
                     updateAt(idx, { cost_inr: Math.max(0, Number(e.target.value) || 0) })
                   }
-                  className="mt-0.5 w-full rounded border border-slate-800 bg-slate-900 px-1.5 py-0.5 text-slate-100"
+                  className="mt-1 w-full rounded border border-[var(--wn-border)] bg-[var(--wn-bg-panel)] px-2 py-1.5 font-mono text-[13px] tabular-nums text-[var(--wn-text)] outline-none focus:border-amber-500"
                 />
               </label>
             </div>
 
-            <div className="mt-1.5 flex items-center justify-between text-[11px]">
-              <label className="flex items-center gap-1.5 text-slate-300">
+            <div className="mt-2.5 flex items-center justify-between text-xs">
+              <label className="flex items-center gap-1.5 text-[var(--wn-text-muted)]">
                 Grain:
                 <select
                   value={s.grain_axis}
                   onChange={(e) =>
                     updateAt(idx, { grain_axis: e.target.value as GrainAxis })
                   }
-                  className="rounded border border-slate-800 bg-slate-900 px-1.5 py-0.5 text-slate-100"
+                  className="rounded border border-[var(--wn-border)] bg-[var(--wn-bg-panel)] px-2 py-1 font-mono text-xs text-[var(--wn-text)] outline-none focus:border-amber-500"
                 >
                   <option value="X">X (Horizontal)</option>
                   <option value="Y">Y (Vertical)</option>
@@ -171,9 +175,10 @@ export const StockPanel: React.FC<StockPanelProps> = ({
                 </select>
               </label>
 
-              <label className="flex cursor-pointer items-center gap-1.5 text-slate-300">
+              <label className="flex cursor-pointer items-center gap-1.5 text-[var(--wn-text)]">
                 <input
                   type="checkbox"
+                  className="accent-emerald-500"
                   checked={s.use_first}
                   onChange={(e) => updateAt(idx, { use_first: e.target.checked })}
                 />
@@ -183,6 +188,6 @@ export const StockPanel: React.FC<StockPanelProps> = ({
           </div>
         ))}
       </div>
-    </section>
+    </div>
   );
 };

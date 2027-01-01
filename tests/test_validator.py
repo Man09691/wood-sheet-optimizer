@@ -5,12 +5,16 @@ from __future__ import annotations
 from pathlib import Path
 import pytest
 
+from shapely.geometry import box
+
+from backend.engine.orchestrator import run_nesting_job
 from backend.engine.preflight import run_preflight
-from backend.engine.validator import validate_and_enrich_solution
+from backend.engine.validator import transform_shapely_polygon, validate_and_enrich_solution
 from backend.geometry.font_extractor import extract_char_parts
 from backend.models.schemas import (
     MachineSettings,
     MaterialSettings,
+    NestJobRequest,
     Placement,
     SheetResult,
     StockSheet,
@@ -173,3 +177,79 @@ def test_validator_uses_0005mm_curves_and_blocks_tampering(windows_arial_bold: P
     )
     assert rep_count.passed is False
     assert rep_count.export_allowed is False
+
+
+def test_reusable_offcut_has_zero_overlap_with_parts_and_clearance(
+    windows_arial_bold: Path,
+) -> None:
+    """Every sheet's reusable offcut rectangle must have 0.00 mm overlap with placed parts + clearance."""
+    parts = []
+    for ch, cap_h, qty in [("A", 300.0, 6), ("B", 300.0, 6), ("L", 300.0, 6), ("O", 300.0, 6), ("V", 300.0, 6), ("I", 80.0, 4)]:
+        parts.extend(extract_char_parts(windows_arial_bold, ch, cap_height_mm=cap_h, quantity=qty))
+
+    machine = MachineSettings(
+        preset="cnc_router",
+        bed_width_mm=2500.0,
+        bed_height_mm=1300.0,
+        bit_diameter_mm=6.0,
+        clearance_mm=8.0,
+        margin_mm=15.0,
+        small_part_threshold_cm2=300.0,
+    )
+    req = NestJobRequest(
+        job_name="offcut_non_overlap_check",
+        machine=machine,
+        material=MaterialSettings(
+            preset="plywood_grain",
+            thickness_mm=18.0,
+            allowed_rotations_deg=[0, 180],
+        ),
+        stock_sheets=[
+            StockSheet(
+                sheet_id="ply_8x4",
+                name="18mm Plywood",
+                width_mm=2440.0,
+                height_mm=1220.0,
+                quantity=4,
+                use_first=False,
+                grain_axis="X",
+            )
+        ],
+        parts=parts,
+        time_limit_sec=5,
+        unit_confirmed=True,
+    )
+    resp = run_nesting_job(req)
+    assert resp.validation.export_allowed is True
+
+    part_by_id = {p.part_id: p.validation_polygon.to_shapely() for p in parts}
+    for sheet in resp.sheets:
+        if sheet.largest_offcut_w_mm <= 0.0 or sheet.largest_offcut_h_mm <= 0.0:
+            continue
+        offcut_rect = box(
+            sheet.largest_offcut_x_mm,
+            sheet.largest_offcut_y_mm,
+            sheet.largest_offcut_x_mm + sheet.largest_offcut_w_mm,
+            sheet.largest_offcut_y_mm + sheet.largest_offcut_h_mm,
+        )
+        usable = box(
+            sheet.margin_mm,
+            sheet.margin_mm,
+            sheet.width_mm - sheet.margin_mm,
+            sheet.height_mm - sheet.margin_mm,
+        )
+        assert usable.buffer(1e-6).covers(offcut_rect)
+
+        for pl in sheet.placements:
+            placed_poly = transform_shapely_polygon(
+                part_by_id[pl.part_id],
+                x_mm=pl.x_mm,
+                y_mm=pl.y_mm,
+                angle_deg=float(pl.angle_deg),
+                mirror=pl.mirror,
+            )
+            assert offcut_rect.intersection(placed_poly).area == pytest.approx(0.0, abs=1e-6)
+            assert offcut_rect.intersection(placed_poly.buffer(machine.clearance_mm)).area == pytest.approx(
+                0.0, abs=1e-4
+            )
+

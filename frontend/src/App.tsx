@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { X } from "lucide-react";
 import {
   buildCalibrationTestCutPath,
   buildCamRecipePath,
@@ -10,6 +11,7 @@ import {
   fetchFonts,
   fetchHealth,
   getRuntimeToken,
+  ingestText,
   loadJobFile,
   openHtmlEndpointInNewTab,
   pollNestJob,
@@ -70,12 +72,27 @@ const INITIAL_STOCK: StockSheet[] = [
   },
 ];
 
+function pickBoldFontPath(fonts: FontEntry[]): string {
+  const exactRules = [
+    (f: FontEntry) => /(?:^|[\\/])arialbd\.(ttf|otf)$/i.test(f.path),
+    (f: FontEntry) => /(?:^|[\\/])segoeuib\.(ttf|otf)$/i.test(f.path),
+    (f: FontEntry) =>
+      /bold/i.test(f.name) && !/narrow|italic|oblique|cond/i.test(f.name),
+  ];
+  for (const r of exactRules) {
+    const m = fonts.find(r);
+    if (m) return m.path;
+  }
+  return fonts[0]?.path || "";
+}
+
 export const App: React.FC = () => {
+  const [theme, setTheme] = useState<"dark" | "light">("dark");
+  const [sidebarTab, setSidebarTab] = useState<"parts" | "stock" | "machine">("parts");
+
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
   const [token, setTokenState] = useState<string>(getRuntimeToken());
-  const [tokenModalOpen, setTokenModalOpen] = useState<boolean>(false);
-  const [tokenDraft, setTokenDraft] = useState<string>(getRuntimeToken());
 
   const [fonts, setFonts] = useState<FontEntry[]>([]);
   const [jobName, setJobName] = useState<string>("woodnest_job");
@@ -87,12 +104,12 @@ export const App: React.FC = () => {
   const [dxfMode, setDxfMode] = useState<"polyline_arc" | "smooth">("polyline_arc");
 
   const [preflight, setPreflight] = useState<PreFlightReport | null>(null);
-  const [preflightLoading, setPreflightLoading] = useState(false);
 
   const [isSolving, setIsSolving] = useState(false);
   const [activeSolveId, setActiveSolveId] = useState<string | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [lastJob, setLastJob] = useState<NestJobResponse | null>(null);
+  const [solvedSignature, setSolvedSignature] = useState<string | null>(null);
   const [selectedStrategy, setSelectedStrategy] =
     useState<CandidateStrategy>("full_sheets_only");
 
@@ -113,11 +130,8 @@ export const App: React.FC = () => {
     try {
       const f = await fetchFonts();
       setFonts(f);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (/401|token/i.test(msg)) {
-        setTokenModalOpen(true);
-      }
+    } catch {
+      // Status dot shows missing token cleanly
     }
   }, []);
 
@@ -138,26 +152,42 @@ export const App: React.FC = () => {
     };
   }, [jobName, machine, material, stockSheets, parts, timeLimitSec]);
 
+  const currentSignature = useMemo(() => {
+    if (!currentRequest) return "";
+    return JSON.stringify({
+      machine: currentRequest.machine,
+      material: currentRequest.material,
+      stock_sheets: currentRequest.stock_sheets,
+      parts: currentRequest.parts.map((p) => ({
+        id: p.part_id,
+        qty: p.quantity,
+        grain: p.grain_angle_deg,
+      })),
+      time_limit_sec: currentRequest.time_limit_sec,
+    });
+  }, [currentRequest]);
+
+  const isResultStale = Boolean(
+    lastJob && solvedSignature && currentSignature !== solvedSignature
+  );
+
   const refreshPreflight = useCallback(async () => {
     if (!currentRequest) {
       setPreflight(null);
       return;
     }
-    setPreflightLoading(true);
     try {
       const rep = await runPreflightCheck(currentRequest);
       setPreflight(rep);
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : String(err));
-    } finally {
-      setPreflightLoading(false);
     }
   }, [currentRequest]);
 
   useEffect(() => {
     const id = window.setTimeout(() => {
       refreshPreflight();
-    }, 250);
+    }, 220);
     return () => window.clearTimeout(id);
   }, [refreshPreflight]);
 
@@ -168,8 +198,7 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleRunNesting = async () => {
-    if (!currentRequest) return;
+  const executeNestRequest = async (req: NestJobRequest) => {
     setErrorBanner(null);
     setInfoToast(null);
     setIsSolving(true);
@@ -180,7 +209,7 @@ export const App: React.FC = () => {
     }, 100);
 
     try {
-      const started = await startNestJob(currentRequest);
+      const started = await startNestJob(req);
       setActiveSolveId(started.job_id);
 
       while (true) {
@@ -201,6 +230,19 @@ export const App: React.FC = () => {
           break;
         }
         setLastJob(poll.result);
+        setSolvedSignature(
+          JSON.stringify({
+            machine: req.machine,
+            material: req.material,
+            stock_sheets: req.stock_sheets,
+            parts: req.parts.map((p) => ({
+              id: p.part_id,
+              qty: p.quantity,
+              grain: p.grain_angle_deg,
+            })),
+            time_limit_sec: req.time_limit_sec,
+          })
+        );
         setSelectedStrategy(poll.result.selected_strategy);
         break;
       }
@@ -210,6 +252,50 @@ export const App: React.FC = () => {
       stopElapsedTimer();
       setIsSolving(false);
       setActiveSolveId(null);
+    }
+  };
+
+  const handleRunNesting = () => {
+    if (currentRequest) {
+      executeNestRequest(currentRequest);
+    }
+  };
+
+  const handleQuickDemo = async () => {
+    const fontPath = pickBoldFontPath(fonts);
+    if (!fontPath) {
+      setErrorBanner("No font available or session token missing (click status dot top-left).");
+      return;
+    }
+    try {
+      const large = await ingestText({
+        font_path: fontPath,
+        text: "ABLTOV",
+        mode: "manual",
+        cap_height_mm: 300,
+        quantities: { A: 12, B: 12, L: 12, T: 12, O: 12, V: 12 },
+      });
+      const small = await ingestText({
+        font_path: fontPath,
+        text: "I",
+        mode: "manual",
+        cap_height_mm: 80,
+        quantities: { I: 5 },
+      });
+      const demoParts = [...large.parts, ...small.parts];
+      setParts(demoParts);
+      const demoReq: NestJobRequest = {
+        job_name: "sample_77_letters",
+        machine,
+        material,
+        stock_sheets: stockSheets,
+        parts: demoParts,
+        time_limit_sec: timeLimitSec,
+        unit_confirmed: true,
+      };
+      await executeNestRequest(demoReq);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -251,7 +337,9 @@ export const App: React.FC = () => {
         cost_inr: 0,
       });
       setStockSheets((prev) => [sheet, ...prev]);
-      setInfoToast(`Saved offcut '${sheet.name}' (${sheet.width_mm.toFixed(0)}x${sheet.height_mm.toFixed(0)} mm) to Stock.`);
+      setInfoToast(
+        `Saved offcut '${sheet.name}' (${sheet.width_mm.toFixed(0)}x${sheet.height_mm.toFixed(0)} mm) to Stock.`
+      );
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : String(err));
     }
@@ -259,7 +347,7 @@ export const App: React.FC = () => {
 
   const handleSaveJob = async () => {
     if (!currentRequest) {
-      setErrorBanner("Add at least 1 part and 1 stock sheet before saving a job.");
+      setErrorBanner("Add at least 1 part and 1 stock sheet before saving.");
       return;
     }
     try {
@@ -278,7 +366,9 @@ export const App: React.FC = () => {
       setStockSheets(loaded.stock_sheets);
       setParts(loaded.parts);
       setTimeLimitSec(loaded.time_limit_sec);
-      setInfoToast(`Loaded job '${loaded.job_name}' (${loaded.parts.length} unique part definitions).`);
+      setInfoToast(
+        `Loaded '${loaded.job_name}' (${loaded.parts.length} part definitions).`
+      );
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : String(err));
     }
@@ -293,26 +383,44 @@ export const App: React.FC = () => {
   const blockReason = !health
     ? "Backend API offline"
     : !token
-      ? "Enter session token first"
+      ? "Click status dot top-left to enter session token"
       : !currentRequest
         ? "Add parts and stock sheets first"
         : hasBlockers
           ? "Resolve Pre-Flight blockers first"
           : null;
 
+  const totalPartsQty = parts.reduce((acc, p) => acc + p.quantity, 0);
+  const totalSheetsQty = stockSheets.reduce((acc, s) => acc + s.quantity, 0);
+  const showContextBar = Boolean(
+    (displayedResult &&
+      (displayedResult.candidates.length > 1 ||
+        displayedResult.unplaced_parts.length > 0)) ||
+      (preflight && preflight.issues.length > 0) ||
+      (displayedResult && displayedResult.warnings.length > 0)
+  );
+
   return (
-    <div className="flex min-h-screen flex-col bg-slate-950 text-slate-100">
+    <div
+      className={`flex h-screen w-screen flex-col overflow-hidden bg-[var(--wn-bg-app)] text-[var(--wn-text)] ${
+        theme === "light" ? "theme-light" : ""
+      }`}
+    >
       <HeaderBar
         health={health}
         healthError={healthError}
         hasToken={Boolean(token)}
-        onOpenTokenModal={() => {
-          setTokenDraft(token);
-          setTokenModalOpen(true);
+        tokenValue={token}
+        onSaveToken={(tok) => {
+          setRuntimeToken(tok);
+          setTokenState(tok.trim());
         }}
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
         timeLimitSec={timeLimitSec}
         onChangeTimeLimit={setTimeLimitSec}
         isSolving={isSolving}
+        isResultStale={isResultStale}
         elapsedSec={elapsedSec}
         canRunNesting={canRunNesting}
         blockReason={blockReason}
@@ -358,140 +466,177 @@ export const App: React.FC = () => {
         }}
       />
 
-      {/* Error & Info Banners */}
-      {(errorBanner || infoToast) && (
-        <div className="mx-4 mt-3 flex flex-col gap-2">
-          {errorBanner && (
-            <div className="flex items-center justify-between rounded border border-rose-700 bg-rose-950/60 px-3 py-2 text-xs text-rose-200">
-              <span>{errorBanner}</span>
-              <button
-                type="button"
-                onClick={() => setErrorBanner(null)}
-                className="ml-4 font-bold text-rose-300 hover:text-white"
-              >
-                &times;
-              </button>
-            </div>
-          )}
-          {infoToast && (
-            <div className="flex items-center justify-between rounded border border-emerald-700 bg-emerald-950/50 px-3 py-2 text-xs text-emerald-200">
-              <span>{infoToast}</span>
-              <button
-                type="button"
-                onClick={() => setInfoToast(null)}
-                className="ml-4 font-bold text-emerald-300 hover:text-white"
-              >
-                &times;
-              </button>
-            </div>
-          )}
-        </div>
-      )}
+      {/* Main Locked Studio Workspace */}
+      <div className="flex flex-1 min-h-0 overflow-hidden">
+        {/* Left Inspector Sidebar (400px fixed, 3 clean tabs) */}
+        <aside className="flex w-[400px] shrink-0 flex-col min-h-0 border-r border-[var(--wn-border)] bg-[var(--wn-bg-panel)]">
+          {/* 3 Clean Top Tabs */}
+          <div className="grid shrink-0 grid-cols-3 border-b border-[var(--wn-border)] text-[13px]">
+            <button
+              type="button"
+              onClick={() => setSidebarTab("parts")}
+              className={`border-b-2 py-2.5 font-medium transition ${
+                sidebarTab === "parts"
+                  ? "border-amber-500 text-amber-400"
+                  : "border-transparent text-[var(--wn-text-muted)] hover:text-[var(--wn-text)]"
+              }`}
+            >
+              Parts <span className="font-mono text-xs">({totalPartsQty})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSidebarTab("stock")}
+              className={`border-b-2 py-2.5 font-medium transition ${
+                sidebarTab === "stock"
+                  ? "border-amber-500 text-amber-400"
+                  : "border-transparent text-[var(--wn-text-muted)] hover:text-[var(--wn-text)]"
+              }`}
+            >
+              Stock <span className="font-mono text-xs">({totalSheetsQty})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSidebarTab("machine")}
+              className={`border-b-2 py-2.5 font-medium transition ${
+                sidebarTab === "machine"
+                  ? "border-amber-500 text-amber-400"
+                  : "border-transparent text-[var(--wn-text-muted)] hover:text-[var(--wn-text)]"
+              }`}
+            >
+              Machine
+            </button>
+          </div>
 
-      {/* Main 2-Column Shop-Floor Workspace */}
-      <main className="grid flex-1 grid-cols-1 gap-4 p-4 lg:grid-cols-12">
-        {/* Left Control Column */}
-        <aside className="flex flex-col gap-3 lg:col-span-4">
-          <MachinePanel
-            machine={machine}
-            material={material}
-            onChangeMachine={setMachine}
-            onChangeMaterial={setMaterial}
-          />
-          <StockPanel sheets={stockSheets} onChangeSheets={setStockSheets} />
-          <PartsPanel
-            fonts={fonts}
-            parts={parts}
-            onChangeParts={setParts}
-            onError={(msg) => setErrorBanner(msg)}
-          />
-        </aside>
-
-        {/* Right Live Workspace */}
-        <section className="flex flex-col gap-3 lg:col-span-8">
-          <PreFlightPanel
-            report={preflight}
-            loading={preflightLoading}
-            onRefresh={refreshPreflight}
-          />
-
-          {displayedResult && (
+          {/* Active Sidebar Tab Content */}
+          {sidebarTab === "parts" && (
             <>
-              <CandidateTabs
-                candidates={displayedResult.candidates}
-                selectedStrategy={selectedStrategy}
-                onSelectStrategy={setSelectedStrategy}
-                unplacedParts={displayedResult.unplaced_parts}
-                kpis={displayedResult.kpis}
+              <PartsPanel
+                fonts={fonts}
+                parts={parts}
+                onChangeParts={setParts}
+                onError={(msg) => setErrorBanner(msg)}
               />
-              <KpiStrip
-                kpis={displayedResult.kpis}
-                validation={displayedResult.validation}
-              />
+              {/* Compact Active Machine & Stock Summary Pill */}
+              <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[var(--wn-border)] bg-[var(--wn-bg-elevated)] px-3 py-2 text-xs text-[var(--wn-text-muted)]">
+                <button
+                  type="button"
+                  onClick={() => setSidebarTab("machine")}
+                  className="truncate text-left hover:text-[var(--wn-text)]"
+                  title="Click to edit Machine & Material"
+                >
+                  {machine.preset === "cnc_router" ? "CNC" : "Laser"}{" "}
+                  <span className="font-mono">{machine.bit_diameter_mm}mm</span> ·{" "}
+                  <span className="font-mono">{machine.clearance_mm}mm</span> gap ·{" "}
+                  {material.preset === "plywood_grain" ? "Ply 0°/180°" : "MDF 4-rot"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSidebarTab("stock")}
+                  className="shrink-0 font-mono text-xs font-semibold text-amber-400 hover:underline"
+                  title="Click to edit Stock & Offcuts"
+                >
+                  {stockSheets.length} stock
+                </button>
+              </div>
             </>
           )}
 
+          {sidebarTab === "stock" && (
+            <StockPanel sheets={stockSheets} onChangeSheets={setStockSheets} />
+          )}
+
+          {sidebarTab === "machine" && (
+            <MachinePanel
+              machine={machine}
+              material={material}
+              onChangeMachine={setMachine}
+              onChangeMaterial={setMaterial}
+            />
+          )}
+        </aside>
+
+        {/* Right Live Viewport */}
+        <section className="relative flex flex-1 flex-col min-h-0 overflow-hidden">
+          <KpiStrip
+            kpis={displayedResult?.kpis || null}
+            validation={displayedResult?.validation || null}
+            isStale={isResultStale}
+          />
+
+          {/* Compact Contextual Strip (Dual Solve / Knapsack / Alert Popover Pill) */}
+          {showContextBar && (
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--wn-border)] bg-[var(--wn-bg-panel)] px-3 py-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                {displayedResult && (
+                  <CandidateTabs
+                    candidates={displayedResult.candidates}
+                    selectedStrategy={selectedStrategy}
+                    onSelectStrategy={setSelectedStrategy}
+                    unplacedParts={displayedResult.unplaced_parts}
+                    kpis={displayedResult.kpis}
+                  />
+                )}
+              </div>
+              <PreFlightPanel
+                report={preflight}
+                shopWarnings={displayedResult?.warnings || []}
+              />
+            </div>
+          )}
+
+          {/* Hero Drafting Canvas */}
           <SheetCanvas
             sheets={displayedResult?.sheets || []}
             parts={parts}
             warnings={displayedResult?.warnings || []}
             clearanceMm={machine.clearance_mm}
-            kerfNotice={
-              displayedResult?.kerf_notice ||
-              "Exported DXF ($INSUNITS=4, mm) contains exact 1:1 finished part outlines. Apply tool kerf compensation in CAM."
-            }
-            camDisclaimer={
-              displayedResult?.cam_disclaimer ||
-              "Verify in your CAM software and run an air cut or scrap test cut before production."
-            }
             onSaveOffcut={handleSaveOffcut}
+            onQuickDemo={handleQuickDemo}
           />
-        </section>
-      </main>
 
-      {/* Standalone Token Modal (when opened without start_dev.ps1) */}
-      {tokenModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <div className="w-full max-w-md rounded-lg border border-slate-700 bg-slate-900 p-4 shadow-2xl">
-            <h3 className="text-sm font-bold text-white">
-              WoodNest Local Session Token
-            </h3>
-            <p className="mt-1 text-xs text-slate-400">
-              Paste the <code>X-WoodNest-Token</code> printed by{" "}
-              <code>backend/main.py</code> (automatically injected when launched
-              via <code>scripts/start_dev.ps1</code>).
-            </p>
-            <input
-              type="text"
-              value={tokenDraft}
-              onChange={(e) => setTokenDraft(e.target.value)}
-              placeholder="Paste session token..."
-              className="mt-3 w-full rounded border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-xs text-slate-100"
-            />
-            <div className="mt-3 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setTokenModalOpen(false)}
-                className="rounded border border-slate-700 px-3 py-1 text-xs text-slate-300"
-              >
-                Close
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setRuntimeToken(tokenDraft);
-                  setTokenState(tokenDraft.trim());
-                  setTokenModalOpen(false);
-                }}
-                className="rounded bg-amber-500 px-3 py-1 text-xs font-bold text-slate-950"
-              >
-                Save Token
-              </button>
+          {/* Floating Toast / Error Overlays (never shift layout) */}
+          {(errorBanner || infoToast) && (
+            <div className="pointer-events-none absolute right-4 top-14 z-50 flex max-w-md flex-col gap-2">
+              {errorBanner && (
+                <div className="pointer-events-auto flex items-start justify-between gap-3 rounded-lg border border-rose-500/50 bg-[var(--wn-bg-panel)] px-3 py-2 text-xs text-rose-300 shadow-2xl">
+                  <span>{errorBanner}</span>
+                  <button
+                    type="button"
+                    onClick={() => setErrorBanner(null)}
+                    className="shrink-0 text-rose-400 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+              {infoToast && (
+                <div className="pointer-events-auto flex items-start justify-between gap-3 rounded-lg border border-emerald-500/40 bg-[var(--wn-bg-panel)] px-3 py-2 text-xs text-emerald-300 shadow-2xl">
+                  <span>{infoToast}</span>
+                  <button
+                    type="button"
+                    onClick={() => setInfoToast(null)}
+                    className="shrink-0 text-emerald-400 hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
             </div>
-          </div>
-        </div>
-      )}
+          )}
+
+          {/* Ultra-Slim Status Footer (28px) */}
+          <footer className="flex h-7 shrink-0 items-center justify-between border-t border-[var(--wn-border)] bg-[var(--wn-bg-panel)] px-3 font-mono text-[11px] text-[var(--wn-text-subtle)]">
+            <span className="truncate">
+              DXF ($INSUNITS=4, mm) exports exact 1:1 finished outlines · Apply kerf in CAM &amp; run air/scrap cut before production.
+            </span>
+            <span className="hidden shrink-0 sm:inline">
+              127.0.0.1 Local Studio
+            </span>
+          </footer>
+        </section>
+      </div>
     </div>
   );
 };
+
 export default App;

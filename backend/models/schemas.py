@@ -308,6 +308,8 @@ class SheetResult(BaseModel):
     gross_utilization_pct: float
     net_utilization_pct: float
     waste_pct: float
+    largest_offcut_x_mm: float = 0.0
+    largest_offcut_y_mm: float = 0.0
     largest_offcut_w_mm: float
     largest_offcut_h_mm: float
     placements: list[Placement] = Field(default_factory=list)

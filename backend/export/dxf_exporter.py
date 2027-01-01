@@ -413,10 +413,10 @@ def export_sheet_dxf(
     )
 
     if sheet.largest_offcut_w_mm > 1.0 and sheet.largest_offcut_h_mm > 1.0:
-        ox1 = sheet.width_mm - m
-        ox0 = max(m, ox1 - sheet.largest_offcut_w_mm)
-        oy0 = m
-        oy1 = min(sheet.height_mm - m, oy0 + sheet.largest_offcut_h_mm)
+        ox0 = sheet.largest_offcut_x_mm
+        oy0 = sheet.largest_offcut_y_mm
+        ox1 = ox0 + sheet.largest_offcut_w_mm
+        oy1 = oy0 + sheet.largest_offcut_h_mm
         msp.add_lwpolyline(
             [(ox0, oy0), (ox1, oy0), (ox1, oy1), (ox0, oy1)],
             format="xy",

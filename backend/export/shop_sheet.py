@@ -77,11 +77,11 @@ def render_printable_shop_sheet_html(
                 f"<td>({pl.x_mm:.1f}, {pl.y_mm:.1f})</td></tr>"
             )
 
-        # Offcut box (right strip approximation for visual callout)
+        # Offcut box (exact Y-up -> SVG Y-down conversion)
         offcut_svg = ""
         if sheet.largest_offcut_w_mm > 5.0 and sheet.largest_offcut_h_mm > 5.0:
-            ox = sw - m - sheet.largest_offcut_w_mm
-            oy = m
+            ox = sheet.largest_offcut_x_mm
+            oy = sh - (sheet.largest_offcut_y_mm + sheet.largest_offcut_h_mm)
             offcut_svg = (
                 f'<rect x="{ox:.1f}" y="{oy:.1f}" width="{sheet.largest_offcut_w_mm:.1f}" '
                 f'height="{sheet.largest_offcut_h_mm:.1f}" fill="#10b981" fill-opacity="0.12" '

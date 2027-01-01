@@ -45,12 +45,16 @@ def _largest_free_rectangle(
     usable_x1: float,
     usable_y1: float,
     bboxes: Sequence[tuple[float, float, float, float]],
-) -> tuple[float, float]:
-    """Compute exact largest obstacle-free axis-aligned rectangle (W, H) inside usable sheet bounds."""
+) -> tuple[float, float, float, float]:
+    """Compute exact largest obstacle-free axis-aligned rectangle (x, y, w, h) in Y-up mm."""
     if usable_x1 <= usable_x0 or usable_y1 <= usable_y0:
-        return (0.0, 0.0)
+        return (usable_x0, usable_y0, 0.0, 0.0)
     if not bboxes:
-        return (usable_x1 - usable_x0, usable_y1 - usable_y0)
+        x0 = math.ceil(usable_x0 * 100.0) / 100.0
+        y0 = math.ceil(usable_y0 * 100.0) / 100.0
+        x1 = math.floor(usable_x1 * 100.0) / 100.0
+        y1 = math.floor(usable_y1 * 100.0) / 100.0
+        return (x0, y0, max(0.0, round(x1 - x0, 2)), max(0.0, round(y1 - y0, 2)))
 
     xs = sorted(
         {usable_x0, usable_x1}
@@ -65,7 +69,7 @@ def _largest_free_rectangle(
     nx = len(xs) - 1
     ny = len(ys) - 1
     if nx <= 0 or ny <= 0:
-        return (0.0, 0.0)
+        return (usable_x0, usable_y0, 0.0, 0.0)
 
     # Mark occupied cells
     occ = [[False] * nx for _ in range(ny)]
@@ -80,11 +84,12 @@ def _largest_free_rectangle(
                     occ[iy][ix] = True
 
     best_area = 0.0
-    best_wh = (0.0, 0.0)
+    best_rect = (usable_x0, usable_y0, 0.0, 0.0)
     heights = [0.0] * nx
 
     for iy in range(ny):
         row_h = ys[iy + 1] - ys[iy]
+        row_top = ys[iy + 1]
         for ix in range(nx):
             heights[ix] = 0.0 if occ[iy][ix] else heights[ix] + row_h
 
@@ -102,9 +107,19 @@ def _largest_free_rectangle(
                 area = w * min_h
                 if area > best_area:
                     best_area = area
-                    best_wh = (w, min_h)
+                    best_rect = (xs[i], row_top - min_h, w, min_h)
 
-    return (round(best_wh[0], 2), round(best_wh[1], 2))
+    # Round inward to 0.01 mm so rounding never encroaches on clearance or margin
+    rx0 = math.ceil(best_rect[0] * 100.0) / 100.0
+    ry0 = math.ceil(best_rect[1] * 100.0) / 100.0
+    rx1 = math.floor((best_rect[0] + best_rect[2]) * 100.0) / 100.0
+    ry1 = math.floor((best_rect[1] + best_rect[3]) * 100.0) / 100.0
+    return (
+        rx0,
+        ry0,
+        max(0.0, round(rx1 - rx0, 2)),
+        max(0.0, round(ry1 - ry0, 2)),
+    )
 
 
 def _resolve_sheet_group_rotations(
@@ -332,12 +347,18 @@ def _build_candidate(
         net_area = usable_w * usable_h
         gross_util = 100.0 * parts_area_mm2 / gross_area if gross_area > 0 else 0.0
         net_util = 100.0 * parts_area_mm2 / net_area if net_area > 0 else 0.0
-        offcut_w, offcut_h = _largest_free_rectangle(
+        # Expand obstacle bboxes by clearance_mm so the offcut has 0.00 mm overlap with part+clearance
+        c_gap = float(machine.clearance_mm)
+        clearance_bboxes = [
+            (b[0] - c_gap, b[1] - c_gap, b[2] + c_gap, b[3] + c_gap)
+            for b in bboxes
+        ]
+        offcut_x, offcut_y, offcut_w, offcut_h = _largest_free_rectangle(
             machine.margin_mm,
             machine.margin_mm,
             stock.width_mm - machine.margin_mm,
             stock.height_mm - machine.margin_mm,
-            bboxes,
+            clearance_bboxes,
         )
 
         sheet_results.append(
@@ -354,6 +375,8 @@ def _build_candidate(
                 gross_utilization_pct=round(gross_util, 2),
                 net_utilization_pct=round(net_util, 2),
                 waste_pct=round(max(0.0, 100.0 - gross_util), 2),
+                largest_offcut_x_mm=offcut_x,
+                largest_offcut_y_mm=offcut_y,
                 largest_offcut_w_mm=offcut_w,
                 largest_offcut_h_mm=offcut_h,
                 placements=placements,
