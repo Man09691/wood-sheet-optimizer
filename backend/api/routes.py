@@ -55,6 +55,7 @@ from backend.geometry.font_extractor import (
 from backend.geometry.svg_importer import SVGImportError, import_svg
 from backend.models.schemas import (
     NestJobRequest,
+    NestJobResponse,
     NormalizedPart,
     PreFlightReport,
     StockSheet,
@@ -256,12 +257,30 @@ def cancel_nest_job(job_id: str, request: Request) -> dict:
     }
 
 
-def _require_completed_job(job_id: str, request: Request):
+def _require_completed_job(
+    job_id: str,
+    request: Request,
+    strategy: Literal["with_offcuts", "full_sheets_only"] | None = None,
+):
     store = _get_store(request)
     rec = store.get_job(job_id)
     if rec is None or rec.result is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Completed job {job_id!r} not found.")
-    return store, rec
+    result: NestJobResponse = rec.result
+    if strategy is not None and result.candidates:
+        match = next((c for c in result.candidates if c.strategy == strategy), None)
+        if match is not None:
+            result = result.model_copy(
+                update={
+                    "selected_strategy": match.strategy,
+                    "kpis": match.kpis,
+                    "sheets": match.sheets,
+                    "unplaced_parts": match.unplaced_parts,
+                    "validation": match.validation,
+                    "warnings": match.warnings,
+                }
+            )
+    return store, rec, result
 
 
 @router.get("/jobs/{job_id}/export/dxf", dependencies=[Depends(require_session_token)])
@@ -269,22 +288,22 @@ def export_job_dxf(
     job_id: str,
     request: Request,
     mode: Literal["smooth", "polyline_arc"] = Query(default="polyline_arc"),
+    strategy: Literal["with_offcuts", "full_sheets_only"] | None = Query(default=None),
 ):
-    store, rec = _require_completed_job(job_id, request)
-    assert rec.result is not None
-    if not rec.result.validation.dxf_export_allowed:
+    store, rec, active_result = _require_completed_job(job_id, request, strategy=strategy)
+    if not active_result.validation.dxf_export_allowed:
         raise HTTPException(
             status_code=422,
             detail={
                 "message": "DXF export hard-blocked by 0.005 mm validation gate.",
-                "diagnostics": rec.result.validation.diagnostics,
+                "diagnostics": active_result.validation.diagnostics,
             },
         )
     try:
         out_path, media_type = export_job_dxf_bundle(
-            sheets=rec.result.sheets,
+            sheets=active_result.sheets,
             parts=rec.request.parts,
-            validation=rec.result.validation,
+            validation=active_result.validation,
             out_dir=store.job_export_dir(job_id),
             job_name=rec.request.job_name,
             export_mode=mode,
@@ -297,10 +316,13 @@ def export_job_dxf(
 
 
 @router.get("/jobs/{job_id}/export/shop-sheet", dependencies=[Depends(require_session_token)])
-def export_shop_sheet(job_id: str, request: Request) -> HTMLResponse:
-    _, rec = _require_completed_job(job_id, request)
-    assert rec.result is not None
-    html_str = render_printable_shop_sheet_html(rec.result, rec.request.parts)
+def export_shop_sheet(
+    job_id: str,
+    request: Request,
+    strategy: Literal["with_offcuts", "full_sheets_only"] | None = Query(default=None),
+) -> HTMLResponse:
+    _, rec, active_result = _require_completed_job(job_id, request, strategy=strategy)
+    html_str = render_printable_shop_sheet_html(active_result, rec.request.parts)
     return HTMLResponse(content=html_str)
 
 
@@ -309,15 +331,15 @@ def export_cam_recipe(
     job_id: str,
     request: Request,
     format: Literal["html", "json"] = Query(default="html"),
+    strategy: Literal["with_offcuts", "full_sheets_only"] | None = Query(default=None),
 ):
-    _, rec = _require_completed_job(job_id, request)
-    assert rec.result is not None
+    _, rec, active_result = _require_completed_job(job_id, request, strategy=strategy)
     if format == "json":
         return JSONResponse(
-            content=build_cam_recipe_data(rec.result, rec.request.machine, rec.request.material)
+            content=build_cam_recipe_data(active_result, rec.request.machine, rec.request.material)
         )
     return HTMLResponse(
-        content=render_cam_recipe_html(rec.result, rec.request.machine, rec.request.material)
+        content=render_cam_recipe_html(active_result, rec.request.machine, rec.request.material)
     )
 
 
@@ -344,16 +366,16 @@ def export_manifest(
     job_id: str,
     request: Request,
     format: Literal["json", "csv"] = Query(default="json"),
+    strategy: Literal["with_offcuts", "full_sheets_only"] | None = Query(default=None),
 ):
-    _, rec = _require_completed_job(job_id, request)
-    assert rec.result is not None
+    _, _, active_result = _require_completed_job(job_id, request, strategy=strategy)
     if format == "csv":
         return PlainTextResponse(
-            content=render_cut_manifest_csv(rec.result),
+            content=render_cut_manifest_csv(active_result),
             media_type="text/csv",
             headers={"Content-Disposition": f'attachment; filename="{job_id}_manifest.csv"'},
         )
-    return JSONResponse(content=build_cut_manifest_json(rec.result))
+    return JSONResponse(content=build_cut_manifest_json(active_result))
 
 
 @router.post("/stock/save-offcut", response_model=StockSheet, dependencies=[Depends(require_session_token)])

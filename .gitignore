@@ -1,4 +1,3 @@
-@"
 # Python
 .venv/
 venv/
@@ -21,4 +20,4 @@ Thumbs.db
 # Temporary export/test artifacts
 tmp_exports/
 *.log
-"@ | Out-File -FilePath .gitignore -Encoding utf8
+wheels/*.whl
