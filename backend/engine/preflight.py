@@ -63,10 +63,11 @@ def _check_unreachable_cnc_features(
                 f"hole #{idx + 1} (area {hole_poly.area:.1f} mm^2) is narrower than {bit_diameter_mm:.1f} mm bit"
             )
 
-    # 2. Check external waste region (slots / concave corners) via morphological opening
+    # 2. Check external waste region (slots / concave corners) via morphological opening.
+    # Round the outer envelope corners by r so outer_env itself introduces zero corner artifacts.
     minx, miny, maxx, maxy = poly.bounds
     pad = bit_diameter_mm * 3.0 + 5.0
-    outer_env = box(minx - pad, miny - pad, maxx + pad, maxy + pad)
+    outer_env = box(minx - pad, miny - pad, maxx + pad, maxy + pad).buffer(r)
     waste = outer_env.difference(poly)
     reachable_waste = waste.buffer(-r).buffer(r)
     unreachable = waste.difference(reachable_waste)

@@ -30,6 +30,9 @@ pythonpath = ["."]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
 addopts = "-v --tb=short"
+markers = [
+    "benchmark: Windows CPU/RAM/geometry nesting benchmarks (10s solver limit each)",
+]
 
 [tool.setuptools.packages.find]
 include = ["backend*"]

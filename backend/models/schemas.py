@@ -229,6 +229,11 @@ class Placement(BaseModel):
     angle_deg: Literal[0, 90, 180, 270]
     mirror: Literal[False] = False
     containment_depth: int = Field(ge=0)
+    parent_placement_id: str | None = None
+
+    @property
+    def depth(self) -> int:
+        return self.containment_depth
 
 
 class SafetyWarning(BaseModel):
@@ -264,8 +269,26 @@ class ValidationReport(BaseModel):
     min_euclidean_distance_mm: float | None = None
     overlap_count: int = Field(ge=0)
     boundary_violation_count: int = Field(ge=0)
+    max_overshoot_mm: float = Field(default=0.0, ge=0.0)
     rotation_violation_count: int = Field(ge=0)
+    parts_in_holes_count: int = Field(default=0, ge=0)
     diagnostics: list[str] = Field(default_factory=list)
+
+    @property
+    def export_allowed(self) -> bool:
+        return self.dxf_export_allowed
+
+    @property
+    def min_real_gap_mm(self) -> float | None:
+        return self.min_euclidean_distance_mm
+
+    @property
+    def boundary_violations(self) -> int:
+        return self.boundary_violation_count
+
+    @property
+    def parts_in_holes(self) -> int:
+        return self.parts_in_holes_count
 
 
 class SheetResult(BaseModel):
