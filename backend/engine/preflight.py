@@ -1,4 +1,4 @@
-"""Pre-Flight checker: bed bounds, CNC tool-size guard, grain-axis oversize check, and unreachable features."""
+"""Pre-Flight checker: bed bounds, CNC tool-size guard, grain-axis & 15-deg rotation guard, oversize & unreachable features."""
 
 from __future__ import annotations
 
@@ -24,9 +24,13 @@ def resolve_allowed_rotations(
 ) -> list[int]:
     """Resolve allowed rotation angles (deg) relative to stock.grain_axis and part.grain_angle_deg."""
     if material.preset == "mdf_plain":
+        if material.rotation_step_deg == 15:
+            return [i * 15 for i in range(24)]
         return sorted({int(a) % 360 for a in material.allowed_rotations_deg})
 
     if sheet.grain_axis == "NONE":
+        if material.rotation_step_deg == 15:
+            return [i * 15 for i in range(24)]
         return sorted({int(a) % 360 for a in material.allowed_rotations_deg})
 
     base_angles = [0, 180] if material.preset == "plywood_grain" else [0]
@@ -39,9 +43,13 @@ def resolve_allowed_rotations(
 
 def _rotated_bbox_dims(part: NormalizedPart, angle_deg: int) -> tuple[float, float]:
     a = angle_deg % 360
+    if a in (0, 180):
+        return (part.width_mm, part.height_mm)
     if a in (90, 270):
         return (part.height_mm, part.width_mm)
-    return (part.width_mm, part.height_mm)
+    rot = affinity.rotate(part.validation_polygon.to_shapely(), float(a), origin=(0.0, 0.0))
+    minx, miny, maxx, maxy = rot.bounds
+    return (float(maxx - minx), float(maxy - miny))
 
 
 def _check_unreachable_cnc_features(
@@ -55,7 +63,6 @@ def _check_unreachable_cnc_features(
     poly = part.validation_polygon.to_shapely()
     findings: list[str] = []
 
-    # 1. Check interior holes narrower than bit_diameter_mm
     for idx, hole_ring in enumerate(poly.interiors):
         hole_poly = ShapelyPolygon(hole_ring)
         if hole_poly.buffer(-r).is_empty:
@@ -63,8 +70,6 @@ def _check_unreachable_cnc_features(
                 f"hole #{idx + 1} (area {hole_poly.area:.1f} mm^2) is narrower than {bit_diameter_mm:.1f} mm bit"
             )
 
-    # 2. Check external waste region (slots / concave corners) via morphological opening.
-    # Round the outer envelope corners by r so outer_env itself introduces zero corner artifacts.
     minx, miny, maxx, maxy = poly.bounds
     pad = bit_diameter_mm * 3.0 + 5.0
     outer_env = box(minx - pad, miny - pad, maxx + pad, maxy + pad).buffer(r)
@@ -72,7 +77,6 @@ def _check_unreachable_cnc_features(
     reachable_waste = waste.buffer(-r).buffer(r)
     unreachable = waste.difference(reachable_waste)
 
-    # Ignore negligible chord discretization artifacts (< 0.5 mm^2)
     if unreachable.area > 0.5:
         findings.append(
             f"{unreachable.area:.1f} mm^2 of narrow slot / sharp internal corner area cannot be reached by {bit_diameter_mm:.1f} mm bit"
@@ -115,7 +119,26 @@ def run_preflight(
             )
         )
 
-    # 3. Machine bed size guard
+    # 3. 15-degree fine rotation guard: forbidden when grain is active
+    uses_fine_angles = material.rotation_step_deg == 15 or any(
+        (int(a) % 90) != 0 for a in material.allowed_rotations_deg
+    )
+    if uses_fine_angles:
+        has_grain_sheet = any(s.grain_axis != "NONE" for s in stock_sheets)
+        if material.preset != "mdf_plain" or has_grain_sheet:
+            issues.append(
+                PreFlightIssue(
+                    code="grain_rotation_conflict",
+                    severity="blocker",
+                    part_id=None,
+                    message=(
+                        "15-degree fine rotation is only allowed on non-directional materials "
+                        "(Plain MDF with stock grain_axis='NONE'). Disable 15° steps or switch to Plain MDF."
+                    ),
+                )
+            )
+
+    # 4. Machine bed size guard
     valid_sheets: list[StockSheet] = []
     for sheet in stock_sheets:
         if (
@@ -136,7 +159,7 @@ def run_preflight(
         else:
             valid_sheets.append(sheet)
 
-    # 4. Oversize part check against usable area of available stock sheets at allowed grain rotations
+    # 5. Oversize part check against usable area of available stock sheets at allowed grain rotations
     eps = 1e-6
     candidate_sheets = valid_sheets if valid_sheets else list(stock_sheets)
     for part in parts:
@@ -168,7 +191,7 @@ def run_preflight(
                 )
             )
 
-    # 5. Unreachable holes / slots / corners check in CNC Router mode
+    # 6. Unreachable holes / slots / corners check in CNC Router mode
     if machine.preset == "cnc_router" and machine.bit_diameter_mm > 0.0:
         for part in parts:
             findings = _check_unreachable_cnc_features(part, machine.bit_diameter_mm)

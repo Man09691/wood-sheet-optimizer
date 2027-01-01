@@ -32,20 +32,26 @@ export interface StockSheet {
   cost_inr?: number | null;
 }
 
+export type NestDirection = "auto" | "along_x" | "along_y";
+export type RotationStepDeg = 180 | 90 | 15;
+
 export interface MachineSettings {
   preset: "cnc_router" | "co2_laser";
   bed_width_mm: number;
   bed_height_mm: number;
   bit_diameter_mm: number;
+  extra_clearance_mm?: number | null;
   clearance_mm: number;
   margin_mm: number;
   small_part_threshold_cm2: number;
+  nest_direction?: NestDirection;
 }
 
 export interface MaterialSettings {
   preset: "plywood_grain" | "mdf_plain" | "locked_zero";
   thickness_mm: number;
-  allowed_rotations_deg: RotationDeg[];
+  rotation_step_deg?: RotationStepDeg;
+  allowed_rotations_deg: number[];
 }
 
 export interface NormalizedPart {
@@ -70,6 +76,7 @@ export type PreFlightIssueCode =
   | "oversize_part"
   | "sheet_exceeds_bed"
   | "cnc_clearance_below_bit"
+  | "grain_rotation_conflict"
   | "open_contour"
   | "unreachable_feature"
   | "missing_glyph"
@@ -105,7 +112,7 @@ export interface Placement {
   sheet_index: number;
   x_mm: number;
   y_mm: number;
-  angle_deg: RotationDeg;
+  angle_deg: number;
   mirror: false;
   containment_depth: number;
   parent_placement_id: string | null;

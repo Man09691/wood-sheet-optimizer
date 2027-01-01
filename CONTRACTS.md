@@ -22,7 +22,7 @@ Every module and test in **WoodNest** MUST comply with these 7 non-negotiable co
    1. **Mirror (if `mirror == True`):** reflect across Y-axis about source origin `(0, 0)`: `(x, y) -> (-x, y)`.
    2. **Rotate:** rotate counter-clockwise by `angle_deg` about source origin `(0, 0)`.
    3. **Translate:** shift by `(+x_mm, +y_mm)`.
-   - Allowed `angle_deg` values in v1.0 are strictly subsets of `{0.0, 90.0, 180.0, 270.0}` (`mirror=False` for material presets).
+   - Allowed `angle_deg` values in v1.1 are `{0, 180}` for Plywood grain lock, `{0, 90, 180, 270}` (default) or `15°` steps (`0, 15, ..., 345`) on Plain MDF / `grain_axis="NONE"` (`mirror=False`). Hardware benchmark confirmed `5°` (72 angles) adds 3× branching with zero yield improvement over `15°`, so fine rotation steps are capped at `15°`.
 
 ---
 
@@ -39,6 +39,8 @@ Every module and test in **WoodNest** MUST comply with these 7 non-negotiable co
    - **Insufficient Stock → Knapsack Fallback:** `packingsolver` silently returns `0/N placed` in `BinPacking` mode when total parts exceed available sheets. If `BinPacking` returns infeasible / `0` placed (after passing Pre-Flight), automatically re-run with `ir.Objective.Knapsack` to pack the maximum feasible subset, then report exact unplaced parts + estimated extra full sheets needed.
    - **Empty Bin Stripping:** Always filter/drop bins containing `0` placed items (e.g., offcuts too small for any part) before counting sheets, ranking, KPI calculation, or exporting.
    - **Offcut vs. Full-Sheet Dual Solve:** Listing `use_first` offcuts first can cause `packingsolver` to consume both an offcut and a full sheet when 1 full sheet alone suffices. Whenever `use_first` offcuts are present, execute both **(a) With Offcuts** and **(b) Full Sheets Only** and return both options for user comparison/selection.
+   - **Nest Direction (`auto` / `along_x` / `along_y`):** `along_x` uses `BinPackingWithLeftovers(LeftoverMode.Left)` to maximize a tall right-hand offcut; `along_y` uses `BinPackingWithLeftovers(LeftoverMode.Bottom)` to maximize a wide top offcut; `auto` evaluates both and selects the 3-tier winner.
+   - **Post-Solve Hole-Filler & Last-Sheet Compactor (`post_optimizer.py`):** After `packingsolver` returns and before `validator.py` runs, test relocating small last-sheet parts into unused holes (`O`, `B`, hollow CAD) on earlier sheets (strictly verified against `0.005 mm` curves and `clearance_mm`), drop emptied sheets, and re-compact the last sheet if parts moved off it.
 4. **3-Tier Solution Ranking (`scorer.py`):**
    - **Tier 1:** Fewest **NEW full sheets** consumed (and maximum placed parts count).
    - **Tier 2:** Lowest total material cost (`₹`, summing `cost_inr` of used non-empty sheets).
@@ -115,7 +117,7 @@ Automated `pytest` tests MUST exist and pass for all **14 mandatory cases** plus
 | Nesting curve flattening | `0.05 mm` | `ingestion/` | Fast polygon representation for `packingsolver` |
 | Solver spacing compensation | `clearance_mm + 0.1 mm` | `solver_adapter.py` | Compensates for up to two facing `0.05 mm` chords |
 | Independent validation flattening | `0.005 mm` | `geometry_audit.py` | 10× finer real-gap measurement against immutable curves |
-| CAD/SVG micro-gap auto-stitch | `0.05 mm` | `ingestion/` | Closes tiny export gaps only (never `0.5 mm`) with repair log |
+| CAD/SVG micro-gap auto-stitch | `0.05 mm` (default) | `ingestion/` | Closes tiny export gaps only; user may explicitly opt into `0.2 mm` / `0.5 mm` join recovery with repair log |
 | Validation numeric epsilon | `1e-6 mm` | `geometry_audit.py` | Floating-point comparison tolerance |
 
 ### Machine Presets

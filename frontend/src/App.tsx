@@ -48,14 +48,17 @@ const INITIAL_MACHINE: MachineSettings = {
   bed_width_mm: 2500,
   bed_height_mm: 1300,
   bit_diameter_mm: 6.0,
+  extra_clearance_mm: 2.0,
   clearance_mm: 8.0,
   margin_mm: 15.0,
   small_part_threshold_cm2: 300.0,
+  nest_direction: "auto",
 };
 
 const INITIAL_MATERIAL: MaterialSettings = {
   preset: "plywood_grain",
   thickness_mm: 18.0,
+  rotation_step_deg: 180,
   allowed_rotations_deg: [0, 180],
 };
 
@@ -527,7 +530,17 @@ export const App: React.FC = () => {
                   {machine.preset === "cnc_router" ? "CNC" : "Laser"}{" "}
                   <span className="font-mono">{machine.bit_diameter_mm}mm</span> ·{" "}
                   <span className="font-mono">{machine.clearance_mm}mm</span> gap ·{" "}
-                  {material.preset === "plywood_grain" ? "Ply 0°/180°" : "MDF 4-rot"}
+                  {material.preset === "plywood_grain"
+                    ? "Ply 0°/180°"
+                    : material.rotation_step_deg === 15
+                      ? "MDF 15°"
+                      : "MDF 90°"}
+                  {" · "}
+                  {(machine.nest_direction ?? "auto") === "along_x"
+                    ? "Along X"
+                    : (machine.nest_direction ?? "auto") === "along_y"
+                      ? "Along Y"
+                      : "Auto"}
                 </button>
                 <button
                   type="button"

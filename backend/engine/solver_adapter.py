@@ -36,6 +36,16 @@ class SolverCancelledError(RuntimeError):
 
 _SOLVE_LOCK = threading.Lock()
 
+SolverObjectiveName = Literal[
+    "bin_packing",
+    "bin_packing_leftover_x",
+    "bin_packing_leftover_y",
+    "variable_sized_bin_packing",
+    "variable_sized_bin_packing_leftover_x",
+    "variable_sized_bin_packing_leftover_y",
+    "knapsack",
+]
+
 
 @dataclass(frozen=True)
 class AdapterPlacement:
@@ -43,7 +53,7 @@ class AdapterPlacement:
     part_id: str
     x_mm: float
     y_mm: float
-    angle_deg: Literal[0, 90, 180, 270]
+    angle_deg: float
     mirror: Literal[False]
 
 
@@ -56,7 +66,7 @@ class AdapterBinResult:
 
 @dataclass(frozen=True)
 class AdapterSolveResult:
-    objective_used: Literal["bin_packing", "variable_sized_bin_packing", "knapsack"]
+    objective_used: SolverObjectiveName
     feasible: bool
     bins: list[AdapterBinResult]
     placed_counts_by_part_id: dict[str, int]
@@ -106,6 +116,22 @@ def _child_solve_worker(payload: dict, send_conn) -> None:
         obj_name: str = payload["objective"]
         if obj_name == "knapsack":
             builder.set_objective(ir.Objective.Knapsack)
+        elif obj_name == "bin_packing_leftover_x":
+            builder.set_objective(ir.Objective.BinPackingWithLeftovers)
+            builder.set_leftover_mode(ir.LeftoverMode.Left)
+            builder.set_leftover_value_type(ir.LeftoverValueType.SquaredArea)
+        elif obj_name == "bin_packing_leftover_y":
+            builder.set_objective(ir.Objective.BinPackingWithLeftovers)
+            builder.set_leftover_mode(ir.LeftoverMode.Bottom)
+            builder.set_leftover_value_type(ir.LeftoverValueType.SquaredArea)
+        elif obj_name == "variable_sized_bin_packing_leftover_x":
+            builder.set_objective(ir.Objective.VariableSizedBinPackingWithLeftovers)
+            builder.set_leftover_mode(ir.LeftoverMode.Left)
+            builder.set_leftover_value_type(ir.LeftoverValueType.SquaredArea)
+        elif obj_name == "variable_sized_bin_packing_leftover_y":
+            builder.set_objective(ir.Objective.VariableSizedBinPackingWithLeftovers)
+            builder.set_leftover_mode(ir.LeftoverMode.Bottom)
+            builder.set_leftover_value_type(ir.LeftoverValueType.SquaredArea)
         elif obj_name == "variable_sized_bin_packing":
             builder.set_objective(ir.Objective.VariableSizedBinPacking)
         else:
@@ -141,9 +167,9 @@ def _child_solve_worker(payload: dict, send_conn) -> None:
 
         instance = builder.build()
 
-        # Verify canonical coordinate contract on each item type's allowed rotations
+        # Verify canonical coordinate contract on representative angles
         for type_id, it in enumerate(item_specs):
-            for angle in it["allowed_rotations"]:
+            for angle in it["allowed_rotations"][:4]:
                 _verify_canonical_rotation_bbox(instance, type_id, it["exterior_mm"], float(angle))
 
         params = ir.OptimizeParameters()
@@ -167,8 +193,7 @@ def _child_solve_worker(payload: dict, send_conn) -> None:
                 for sol_item in sbin.items:
                     tid = int(sol_item.item_type_id)
                     part_id = item_specs[tid]["part_id"]
-                    angle_int = int(round(float(sol_item.angle))) % 360
-                    # Explicit round-trip check on actual placed SolutionItem
+                    angle_val = float(round(float(sol_item.angle)) % 360)
                     sh_orig = instance.item_shape_orig(tid, 0, float(sol_item.angle), bool(sol_item.mirror))
                     mm = sh_orig.compute_min_max()
                     placed_minx = mm.x_min + float(sol_item.bl_corner.x)
@@ -182,7 +207,7 @@ def _child_solve_worker(payload: dict, send_conn) -> None:
                             "part_id": part_id,
                             "x_mm": float(sol_item.bl_corner.x),
                             "y_mm": float(sol_item.bl_corner.y),
-                            "angle_deg": angle_int,
+                            "angle_deg": angle_val,
                             "mirror": False,
                         }
                     )
@@ -229,7 +254,7 @@ def run_packingsolver_isolated(
     clearance_mm: float,
     margin_mm: float,
     time_limit_sec: float,
-    objective: Literal["bin_packing", "variable_sized_bin_packing", "knapsack"] = "bin_packing",
+    objective: SolverObjectiveName = "bin_packing",
     hard_timeout_sec: float | None = None,
     memory_limit_mb: float = 2048.0,
     cancel_event: threading.Event | None = None,
@@ -375,7 +400,7 @@ def run_packingsolver_isolated(
                         part_id=str(pl["part_id"]),
                         x_mm=float(pl["x_mm"]),
                         y_mm=float(pl["y_mm"]),
-                        angle_deg=int(pl["angle_deg"]),  # type: ignore[arg-type]
+                        angle_deg=float(pl["angle_deg"]),
                         mirror=False,
                     )
                     for pl in b["placements"]

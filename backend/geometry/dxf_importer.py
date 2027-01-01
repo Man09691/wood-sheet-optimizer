@@ -359,8 +359,9 @@ def group_closed_loops_to_parts(
     grain_angle_deg: Literal[0, 90, 180, 270] = 0,
     repair_log: Sequence[str] = (),
     labels: Sequence[str] | None = None,
+    keep_inner_grouped: bool = True,
 ) -> list[NormalizedPart]:
-    """Detect parent-child containment depth and assemble NormalizedParts with holes."""
+    """Detect parent-child containment depth and assemble NormalizedParts with optional hole grouping."""
     loop_polys: list[tuple[int, CurveLoop, ShapelyPolygon]] = []
     for idx, segs in enumerate(closed_loops):
         cloop = CurveLoop(is_hole=False, segments=tuple(segs))
@@ -396,17 +397,27 @@ def group_closed_loops_to_parts(
             enclosing.sort(key=lambda item: item[0])
             immediate_parent[i] = enclosing[0][1]
 
+    effective_log = list(repair_log)
+    if not keep_inner_grouped and any(d % 2 != 0 for d in depths):
+        effective_log.append(
+            "Keep Inner Shapes Grouped is OFF: separated nested inner contours into independent parts."
+        )
+
     parts: list[NormalizedPart] = []
     part_counter = 0
     for i in range(n):
-        if depths[i] % 2 != 0:
+        if keep_inner_grouped and depths[i] % 2 != 0:
             continue  # hole; attached to its even-depth parent
         orig_idx, outer_loop, _ = loop_polys[i]
-        child_holes = [
-            CurveLoop(is_hole=True, segments=loop_polys[j][1].segments)
-            for j in range(n)
-            if depths[j] == depths[i] + 1 and immediate_parent[j] == i
-        ]
+        child_holes = (
+            [
+                CurveLoop(is_hole=True, segments=loop_polys[j][1].segments)
+                for j in range(n)
+                if depths[j] == depths[i] + 1 and immediate_parent[j] == i
+            ]
+            if keep_inner_grouped
+            else []
+        )
         part_counter += 1
         label = labels[orig_idx] if labels and orig_idx < len(labels) else f"{id_prefix}_{part_counter:02d}"
         part = build_normalized_part(
@@ -417,7 +428,7 @@ def group_closed_loops_to_parts(
             quantity=1,
             piece_index=0,
             grain_angle_deg=grain_angle_deg,
-            repair_log=repair_log if part_counter == 1 else (),
+            repair_log=effective_log if part_counter == 1 else (),
         )
         parts.append(part)
     return parts
@@ -461,6 +472,7 @@ def import_dxf(
     confirmed_unit: Literal["mm", "cm", "inch"] | None = None,
     stitch_tol_mm: float = 0.05,
     grain_angle_deg: Literal[0, 90, 180, 270] = 0,
+    keep_inner_grouped: bool = True,
 ) -> DxfImportResult:
     """Read DXF via ezdxf, enforce unit confirmation, deduplicate, and stitch <= 0.05 mm gaps."""
     name = filename or (str(file_path_or_bytes) if isinstance(file_path_or_bytes, (str, Path)) else "upload.dxf")
@@ -521,6 +533,7 @@ def import_dxf(
         id_prefix=stem,
         grain_angle_deg=grain_angle_deg,
         repair_log=repair_log,
+        keep_inner_grouped=keep_inner_grouped,
     )
     if not parts:
         raise DXFImportError("DXF contained no closed positive-area parts after cleanup.")
@@ -548,6 +561,7 @@ def confirm_dxf_units(
     filename: str | None = None,
     stitch_tol_mm: float = 0.05,
     grain_angle_deg: Literal[0, 90, 180, 270] = 0,
+    keep_inner_grouped: bool = True,
 ) -> DxfImportResult:
     """Explicit unit-confirmation helper converting DXF geometry into canonical mm NormalizedParts."""
     return import_dxf(
@@ -556,4 +570,5 @@ def confirm_dxf_units(
         confirmed_unit=confirmed_unit,
         stitch_tol_mm=stitch_tol_mm,
         grain_angle_deg=grain_angle_deg,
+        keep_inner_grouped=keep_inner_grouped,
     )

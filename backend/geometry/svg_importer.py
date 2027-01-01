@@ -164,6 +164,7 @@ def import_svg(
     filter_background_rect: bool = True,
     stitch_tol_mm: float = 0.05,
     grain_angle_deg: Literal[0, 90, 180, 270] = 0,
+    keep_inner_grouped: bool = True,
 ) -> SvgImportResult:
     """Import SVG using svgelements (preserving <g> transforms), filter canvas bg rects, and stitch <= 0.05 mm."""
     if isinstance(file_path_or_text, Path) or (
@@ -257,6 +258,7 @@ def import_svg(
         grain_angle_deg=grain_angle_deg,
         repair_log=repair_log,
         labels=loop_labels,
+        keep_inner_grouped=keep_inner_grouped,
     )
     if not parts:
         raise SVGImportError("SVG contained no closed positive-area parts.")

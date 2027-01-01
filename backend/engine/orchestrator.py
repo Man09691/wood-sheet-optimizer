@@ -1,4 +1,4 @@
-"""Nesting job orchestrator: Pre-Flight, Dual Offcut Solve, Knapsack Fallback, 3-Tier Ranking, KPIs."""
+"""Nesting job orchestrator: Pre-Flight, Nest Direction, Dual Offcut Solve, Hole-Filler, 3-Tier Ranking."""
 
 from __future__ import annotations
 
@@ -7,9 +7,11 @@ import threading
 from typing import Literal, Sequence
 import uuid
 
+from backend.engine.post_optimizer import optimize_holes_and_compact
 from backend.engine.preflight import resolve_allowed_rotations, run_preflight
 from backend.engine.solver_adapter import (
     AdapterSolveResult,
+    SolverObjectiveName,
     run_packingsolver_isolated,
 )
 from backend.engine.validator import transform_shapely_polygon, validate_and_enrich_solution
@@ -71,7 +73,6 @@ def _largest_free_rectangle(
     if nx <= 0 or ny <= 0:
         return (usable_x0, usable_y0, 0.0, 0.0)
 
-    # Mark occupied cells
     occ = [[False] * nx for _ in range(ny)]
     for bminx, bminy, bmaxx, bmaxy in bboxes:
         for iy in range(ny):
@@ -93,7 +94,6 @@ def _largest_free_rectangle(
         for ix in range(nx):
             heights[ix] = 0.0 if occ[iy][ix] else heights[ix] + row_h
 
-        # Sweep horizontal extents with monotonically increasing heights
         for i in range(nx):
             if heights[i] <= 0.0:
                 continue
@@ -109,7 +109,6 @@ def _largest_free_rectangle(
                     best_area = area
                     best_rect = (xs[i], row_top - min_h, w, min_h)
 
-    # Round inward to 0.01 mm so rounding never encroaches on clearance or margin
     rx0 = math.ceil(best_rect[0] * 100.0) / 100.0
     ry0 = math.ceil(best_rect[1] * 100.0) / 100.0
     rx1 = math.floor((best_rect[0] + best_rect[2]) * 100.0) / 100.0
@@ -127,7 +126,6 @@ def _resolve_sheet_group_rotations(
     parts: Sequence[NormalizedPart],
     material: MaterialSettings,
 ) -> dict[str, list[int]]:
-    """Resolve rotations when all sheets in a batch share compatible grain axis."""
     ref_sheet = sheets[0]
     return {
         p.part_id: resolve_allowed_rotations(ref_sheet, p, material)
@@ -135,24 +133,39 @@ def _resolve_sheet_group_rotations(
     }
 
 
+def _primary_objective(
+    num_bin_types: int,
+    direction: Literal["along_x", "along_y"],
+    prefer_offcuts_first: bool,
+) -> SolverObjectiveName:
+    if prefer_offcuts_first and num_bin_types > 1:
+        return "bin_packing"
+    if num_bin_types == 1:
+        return "bin_packing_leftover_x" if direction == "along_x" else "bin_packing_leftover_y"
+    return (
+        "variable_sized_bin_packing_leftover_x"
+        if direction == "along_x"
+        else "variable_sized_bin_packing_leftover_y"
+    )
+
+
 def _solve_stock_group(
     parts: Sequence[NormalizedPart],
     sheets: Sequence[StockSheet],
     machine: MachineSettings,
     material: MaterialSettings,
+    direction: Literal["along_x", "along_y"],
     time_limit_sec: float,
     cancel_event: threading.Event | None,
     memory_limit_mb: float,
     prefer_offcuts_first: bool,
 ) -> tuple[list[tuple[StockSheet, list]], Literal["bin_packing", "knapsack_fallback"], float, float]:
-    """Solve parts on a stock subset with BinPacking -> Knapsack fallback and empty-bin stripping."""
+    """Solve parts on a stock subset with direction control, Knapsack fallback, and empty-bin stripping."""
     if not parts or not sheets:
         return [], "bin_packing", 0.0, 0.0
 
-    # Group by grain_axis if mixed grain axes appear in the same run
     distinct_axes = {s.grain_axis for s in sheets}
     if len(distinct_axes) > 1 and material.preset != "mdf_plain":
-        # Pack use_first sheets per grain axis via knapsack, then remaining parts on full sheets
         remaining = {p.part_id: p for p in parts}
         accum_bins: list[tuple[StockSheet, list]] = []
         total_wall = 0.0
@@ -172,13 +185,11 @@ def _solve_stock_group(
             if not rem_list:
                 break
             is_last = g_idx == len(groups) - 1
-            sub_obj: Literal["bin_packing", "variable_sized_bin_packing", "knapsack"]
+            sub_obj: SolverObjectiveName
             if not is_last or grp[0].use_first:
                 sub_obj = "knapsack"
-            elif len(grp) == 1:
-                sub_obj = "bin_packing"
             else:
-                sub_obj = "variable_sized_bin_packing"
+                sub_obj = _primary_objective(len(grp), direction, False)
 
             rots = _resolve_sheet_group_rotations(grp, rem_list, material)
             res = run_packingsolver_isolated(
@@ -224,12 +235,8 @@ def _solve_stock_group(
             obj_used = "knapsack_fallback"
         return accum_bins, obj_used, total_wall, peak_ram
 
-    # Homogeneous grain axis (or MDF)
     rots = _resolve_sheet_group_rotations(sheets, parts, material)
-    if prefer_offcuts_first or len(sheets) == 1:
-        primary_obj: Literal["bin_packing", "variable_sized_bin_packing"] = "bin_packing"
-    else:
-        primary_obj = "variable_sized_bin_packing"
+    primary_obj = _primary_objective(len(sheets), direction, prefer_offcuts_first)
 
     res: AdapterSolveResult = run_packingsolver_isolated(
         parts=parts,
@@ -270,12 +277,13 @@ def _solve_stock_group(
     return bins, obj_used, total_wall, peak_ram
 
 
-def _build_candidate(
+def _build_candidate_for_direction(
     strategy: Literal["with_offcuts", "full_sheets_only"],
     parts: Sequence[NormalizedPart],
     sheets_subset: Sequence[StockSheet],
     machine: MachineSettings,
     material: MaterialSettings,
+    direction: Literal["along_x", "along_y"],
     time_limit_sec: float,
     preflight: PreFlightReport,
     cancel_event: threading.Event | None,
@@ -287,11 +295,25 @@ def _build_candidate(
         sheets=ordered_sheets,
         machine=machine,
         material=material,
+        direction=direction,
         time_limit_sec=time_limit_sec,
         cancel_event=cancel_event,
         memory_limit_mb=memory_limit_mb,
         prefer_offcuts_first=(strategy == "with_offcuts"),
     )
+
+    # Algorithmic Upgrade A: Cross-sheet Hole-Filler & Last-Sheet Compactor
+    bins, post_wall, post_ram = optimize_holes_and_compact(
+        bins=bins,
+        parts=parts,
+        machine=machine,
+        material=material,
+        direction=direction,
+        cancel_event=cancel_event,
+        memory_limit_mb=memory_limit_mb,
+    )
+    wall_time += post_wall
+    peak_ram = max(peak_ram, post_ram)
 
     part_by_id = {p.part_id: p for p in parts}
     val_poly_cache = {p.part_id: p.validation_polygon.to_shapely() for p in parts}
@@ -347,7 +369,6 @@ def _build_candidate(
         net_area = usable_w * usable_h
         gross_util = 100.0 * parts_area_mm2 / gross_area if gross_area > 0 else 0.0
         net_util = 100.0 * parts_area_mm2 / net_area if net_area > 0 else 0.0
-        # Expand obstacle bboxes by clearance_mm so the offcut has 0.00 mm overlap with part+clearance
         c_gap = float(machine.clearance_mm)
         clearance_bboxes = [
             (b[0] - c_gap, b[1] - c_gap, b[2] + c_gap, b[3] + c_gap)
@@ -473,7 +494,7 @@ def _build_candidate(
 
 
 def _rank_key(cand: NestCandidateOption) -> tuple:
-    """3-Tier ranking: (1) fewest unplaced + fewest NEW full sheets -> (2) lowest cost -> (3) total sheets, last-sheet length, largest offcut."""
+    """3-Tier ranking: (1) fewest unplaced + fewest NEW full sheets -> (2) lowest cost -> (3) total sheets, largest offcut, last-sheet length."""
     cost_key = cand.kpis.total_cost_inr if cand.kpis.total_cost_inr is not None else float(cand.kpis.new_full_sheets_used)
     offcut_area = cand.kpis.largest_reusable_offcut_w_mm * cand.kpis.largest_reusable_offcut_h_mm
     return (
@@ -481,8 +502,74 @@ def _rank_key(cand: NestCandidateOption) -> tuple:
         cand.kpis.new_full_sheets_used,
         cost_key,
         cand.kpis.total_sheets_used,
-        cand.kpis.last_sheet_used_length_mm,
         -offcut_area,
+        cand.kpis.last_sheet_used_length_mm,
+    )
+
+
+def _build_candidate(
+    strategy: Literal["with_offcuts", "full_sheets_only"],
+    parts: Sequence[NormalizedPart],
+    sheets_subset: Sequence[StockSheet],
+    machine: MachineSettings,
+    material: MaterialSettings,
+    time_limit_sec: float,
+    preflight: PreFlightReport,
+    cancel_event: threading.Event | None,
+    memory_limit_mb: float,
+) -> NestCandidateOption:
+    if machine.nest_direction in ("along_x", "along_y"):
+        return _build_candidate_for_direction(
+            strategy=strategy,
+            parts=parts,
+            sheets_subset=sheets_subset,
+            machine=machine,
+            material=material,
+            direction=machine.nest_direction,
+            time_limit_sec=time_limit_sec,
+            preflight=preflight,
+            cancel_event=cancel_event,
+            memory_limit_mb=memory_limit_mb,
+        )
+
+    # Auto mode: split time budget between Along X and Along Y and pick the 3-tier winner
+    half_time = max(1.5, time_limit_sec / 2.0)
+    cand_x = _build_candidate_for_direction(
+        strategy=strategy,
+        parts=parts,
+        sheets_subset=sheets_subset,
+        machine=machine,
+        material=material,
+        direction="along_x",
+        time_limit_sec=half_time,
+        preflight=preflight,
+        cancel_event=cancel_event,
+        memory_limit_mb=memory_limit_mb,
+    )
+    cand_y = _build_candidate_for_direction(
+        strategy=strategy,
+        parts=parts,
+        sheets_subset=sheets_subset,
+        machine=machine,
+        material=material,
+        direction="along_y",
+        time_limit_sec=half_time,
+        preflight=preflight,
+        cancel_event=cancel_event,
+        memory_limit_mb=memory_limit_mb,
+    )
+    best = min([cand_x, cand_y], key=_rank_key)
+    combined_wall = round(cand_x.kpis.solve_wall_time_sec + cand_y.kpis.solve_wall_time_sec, 3)
+    combined_ram = round(max(cand_x.kpis.peak_ram_mb, cand_y.kpis.peak_ram_mb), 2)
+    return best.model_copy(
+        update={
+            "kpis": best.kpis.model_copy(
+                update={
+                    "solve_wall_time_sec": combined_wall,
+                    "peak_ram_mb": combined_ram,
+                }
+            )
+        }
     )
 
 
@@ -492,7 +579,7 @@ def run_nesting_job(
     memory_limit_mb: float = 2048.0,
     job_id: str | None = None,
 ) -> NestJobResponse:
-    """Run Pre-Flight, Dual Offcut Solve (when offcuts exist), 3-Tier ranking, and 0.005 mm Validation."""
+    """Run Pre-Flight, Dual Offcut Solve (when offcuts exist), Hole-Filler, 3-Tier ranking, and 0.005 mm Validation."""
     jid = job_id or f"job_{uuid.uuid4().hex[:10]}"
     preflight = run_preflight(
         parts=request.parts,

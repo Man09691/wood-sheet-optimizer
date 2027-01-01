@@ -146,10 +146,18 @@ async def ingest_cad(
     confirmed_unit: Literal["mm", "cm", "inch", "px"] | None = Form(default=None),
     filter_background_rect: bool = Form(default=True),
     grain_angle_deg: Literal[0, 90, 180, 270] = Form(default=0),
+    stitch_tol_mm: float = Form(default=0.05),
+    keep_inner_grouped: bool = Form(default=True),
 ) -> dict:
     filename = file.filename or "upload.dxf"
     ext = Path(filename).suffix.lower()
     content = await file.read()
+
+    if stitch_tol_mm < 0.01 or stitch_tol_mm > 0.5:
+        raise HTTPException(
+            status_code=422,
+            detail="stitch_tol_mm must be between 0.01 mm and 0.50 mm.",
+        )
 
     if ext in (".cdr", ".dwg"):
         raise HTTPException(
@@ -168,7 +176,9 @@ async def ingest_cad(
                 filename=filename,
                 confirmed_unit=svg_unit,
                 filter_background_rect=filter_background_rect,
+                stitch_tol_mm=stitch_tol_mm,
                 grain_angle_deg=grain_angle_deg,
+                keep_inner_grouped=keep_inner_grouped,
             )
             return res.model_dump()
         if ext == ".dxf":
@@ -179,7 +189,9 @@ async def ingest_cad(
                 content,
                 filename=filename,
                 confirmed_unit=dxf_unit,
+                stitch_tol_mm=stitch_tol_mm,
                 grain_angle_deg=grain_angle_deg,
+                keep_inner_grouped=keep_inner_grouped,
             )
             return res_dxf.model_dump()
         raise HTTPException(

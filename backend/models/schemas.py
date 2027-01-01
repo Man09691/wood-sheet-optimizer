@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 from shapely.geometry import Polygon as ShapelyPolygon
 
 Point2D = tuple[float, float]
@@ -76,7 +76,7 @@ class StockSheet(BaseModel):
 
 
 class MachineSettings(BaseModel):
-    """Machine bed bounds, tool diameter, clearance, and edge margin settings."""
+    """Machine bed bounds, tool diameter, clearance, edge margin, and nest direction settings."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -84,22 +84,44 @@ class MachineSettings(BaseModel):
     bed_width_mm: float = Field(gt=0.0)
     bed_height_mm: float = Field(gt=0.0)
     bit_diameter_mm: float = Field(ge=0.0)
-    clearance_mm: float = Field(ge=0.0)
+    extra_clearance_mm: float | None = Field(default=None, ge=0.0)
+    clearance_mm: float = Field(default=0.0, ge=0.0)
     margin_mm: float = Field(ge=0.0)
     small_part_threshold_cm2: float = Field(ge=0.0)
+    nest_direction: Literal["auto", "along_x", "along_y"] = "auto"
+
+    @model_validator(mode="after")
+    def _sync_clearance_formula(self) -> "MachineSettings":
+        if "clearance_mm" not in self.model_fields_set and self.extra_clearance_mm is not None:
+            self.clearance_mm = round(self.bit_diameter_mm + self.extra_clearance_mm, 4)
+        elif self.extra_clearance_mm is None:
+            self.extra_clearance_mm = round(max(0.0, self.clearance_mm - self.bit_diameter_mm), 4)
+        return self
 
 
 MachineConfig = MachineSettings
 
 
 class MaterialSettings(BaseModel):
-    """Material thickness and base rotation preset."""
+    """Material thickness, grain preset, and rotation steps."""
 
     model_config = ConfigDict(extra="forbid")
 
     preset: Literal["plywood_grain", "mdf_plain", "locked_zero"]
     thickness_mm: float = Field(gt=0.0)
-    allowed_rotations_deg: list[Literal[0, 90, 180, 270]] = Field(min_length=1)
+    rotation_step_deg: Literal[180, 90, 15] = 90
+    allowed_rotations_deg: list[int] = Field(min_length=1)
+
+    @field_validator("allowed_rotations_deg")
+    @classmethod
+    def _validate_angles(cls, vals: list[int]) -> list[int]:
+        out: list[int] = []
+        for v in vals:
+            ang = int(v) % 360
+            if ang % 15 != 0:
+                raise ValueError(f"Allowed rotation {v} must be a multiple of 15 degrees.")
+            out.append(ang)
+        return out
 
 
 class NormalizedPart(BaseModel):
@@ -181,6 +203,7 @@ class PreFlightIssue(BaseModel):
         "oversize_part",
         "sheet_exceeds_bed",
         "cnc_clearance_below_bit",
+        "grain_rotation_conflict",
         "open_contour",
         "unreachable_feature",
         "missing_glyph",
@@ -226,10 +249,18 @@ class Placement(BaseModel):
     sheet_index: int = Field(ge=0)
     x_mm: float
     y_mm: float
-    angle_deg: Literal[0, 90, 180, 270]
+    angle_deg: float
     mirror: Literal[False] = False
     containment_depth: int = Field(ge=0)
     parent_placement_id: str | None = None
+
+    @field_validator("angle_deg")
+    @classmethod
+    def _validate_angle(cls, v: float) -> float:
+        ang = round(float(v)) % 360
+        if abs(float(v) - round(float(v))) > 1e-4 or ang % 15 != 0:
+            raise ValueError(f"Placement angle_deg {v} must be a 15-degree multiple.")
+        return float(ang)
 
     @property
     def depth(self) -> int:

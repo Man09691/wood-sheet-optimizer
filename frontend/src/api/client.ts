@@ -120,6 +120,8 @@ export async function ingestCad(params: {
   confirmed_unit?: "mm" | "cm" | "inch" | "px";
   filter_background_rect?: boolean;
   grain_angle_deg?: RotationDeg;
+  stitch_tol_mm?: number;
+  keep_inner_grouped?: boolean;
 }): Promise<CadImportResult> {
   const fd = new FormData();
   fd.append("file", params.file);
@@ -131,6 +133,8 @@ export async function ingestCad(params: {
     String(params.filter_background_rect ?? true)
   );
   fd.append("grain_angle_deg", String(params.grain_angle_deg ?? 0));
+  fd.append("stitch_tol_mm", String(params.stitch_tol_mm ?? 0.05));
+  fd.append("keep_inner_grouped", String(params.keep_inner_grouped ?? true));
   return apiFetch<CadImportResult>("/api/ingest/cad", {
     method: "POST",
     body: fd,

@@ -51,11 +51,14 @@ export const PartsPanel: React.FC<PartsPanelProps> = ({
   const [stretchH, setStretchH] = useState(300);
   const [busy, setBusy] = useState(false);
 
-  // CAD upload + Unit Confirmation Gate state
+  // CAD upload + Unit Confirmation + Open-Contour Join state
   const [cadFile, setCadFile] = useState<File | null>(null);
   const [cadPreview, setCadPreview] = useState<CadImportResult | null>(null);
   const [cadUnit, setCadUnit] = useState<"mm" | "cm" | "inch">("mm");
   const [filterBgRect, setFilterBgRect] = useState(true);
+  const [keepInnerGrouped, setKeepInnerGrouped] = useState(true);
+  const [stitchTolMm, setStitchTolMm] = useState<0.05 | 0.2 | 0.5>(0.05);
+  const [openContourGapMm, setOpenContourGapMm] = useState<number | null>(null);
   const [cadGrainAngle, setCadGrainAngle] = useState<RotationDeg>(0);
 
   const effectiveFontPath = useMemo(() => {
@@ -151,22 +154,23 @@ export const PartsPanel: React.FC<PartsPanelProps> = ({
     }
   };
 
-  const handleCadSelected = async (file: File) => {
+  const runCadPreview = async (
+    file: File,
+    tol: 0.05 | 0.2 | 0.5,
+    grouped: boolean,
+    unitOverride?: "mm" | "cm" | "inch"
+  ) => {
     const ext = file.name.split(".").pop()?.toLowerCase() || "";
-    if (ext === "cdr" || ext === "dwg") {
-      onError(
-        `Unsupported proprietary .${ext.toUpperCase()} file. Please export as DXF (R2010/R2018) or SVG from CorelDRAW/AutoCAD.`
-      );
-      return;
-    }
-    setCadFile(file);
     setBusy(true);
+    setOpenContourGapMm(null);
     try {
       const res = await ingestCad({
         file,
-        confirmed_unit: ext === "svg" ? cadUnit : undefined,
+        confirmed_unit: unitOverride ?? (ext === "svg" ? cadUnit : undefined),
         filter_background_rect: filterBgRect,
         grain_angle_deg: cadGrainAngle,
+        stitch_tol_mm: tol,
+        keep_inner_grouped: grouped,
       });
       setCadPreview(res);
       if (
@@ -178,10 +182,28 @@ export const PartsPanel: React.FC<PartsPanelProps> = ({
       }
     } catch (err) {
       setCadPreview(null);
-      onError(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      const gapMatch = msg.match(/open contour.*gap\s+([\d.]+)\s*mm/i);
+      if (gapMatch) {
+        setOpenContourGapMm(Number(gapMatch[1]));
+      }
+      onError(msg);
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleCadSelected = async (file: File) => {
+    const ext = file.name.split(".").pop()?.toLowerCase() || "";
+    if (ext === "cdr" || ext === "dwg") {
+      onError(
+        `Unsupported proprietary .${ext.toUpperCase()} file. Please export as DXF (R2010/R2018) or SVG from CorelDRAW/AutoCAD.`
+      );
+      return;
+    }
+    setCadFile(file);
+    setStitchTolMm(0.05);
+    await runCadPreview(file, 0.05, keepInnerGrouped);
   };
 
   const handleConfirmAddCad = async () => {
@@ -193,6 +215,8 @@ export const PartsPanel: React.FC<PartsPanelProps> = ({
         confirmed_unit: cadUnit,
         filter_background_rect: filterBgRect,
         grain_angle_deg: cadGrainAngle,
+        stitch_tol_mm: stitchTolMm,
+        keep_inner_grouped: keepInnerGrouped,
       });
       if (res.parts.length === 0) {
         onError("No closed parts extracted after unit confirmation.");
@@ -201,8 +225,15 @@ export const PartsPanel: React.FC<PartsPanelProps> = ({
       appendOrMergeParts(res.parts);
       setCadFile(null);
       setCadPreview(null);
+      setOpenContourGapMm(null);
+      setStitchTolMm(0.05);
     } catch (err) {
-      onError(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      const gapMatch = msg.match(/open contour.*gap\s+([\d.]+)\s*mm/i);
+      if (gapMatch) {
+        setOpenContourGapMm(Number(gapMatch[1]));
+      }
+      onError(msg);
     } finally {
       setBusy(false);
     }
@@ -402,32 +433,80 @@ export const PartsPanel: React.FC<PartsPanelProps> = ({
               />
             </label>
 
-            <div className="flex items-center justify-between text-[11px] text-[var(--wn-text-muted)]">
+            <div className="flex flex-col gap-1.5 text-xs text-[var(--wn-text-muted)]">
+              <div className="flex items-center justify-between gap-2">
+                <label className="flex cursor-pointer items-center gap-1.5">
+                  <input
+                    type="checkbox"
+                    className="accent-amber-500"
+                    checked={filterBgRect}
+                    onChange={(e) => setFilterBgRect(e.target.checked)}
+                  />
+                  Filter SVG bg &lt;rect&gt;
+                </label>
+                <label className="flex items-center gap-1">
+                  Grain&deg;:
+                  <select
+                    value={cadGrainAngle}
+                    onChange={(e) =>
+                      setCadGrainAngle(Number(e.target.value) as RotationDeg)
+                    }
+                    className="rounded border border-[var(--wn-border)] bg-[var(--wn-bg-elevated)] px-1.5 py-0.5 font-mono text-[var(--wn-text)]"
+                  >
+                    <option value={0}>0&deg;</option>
+                    <option value={90}>90&deg;</option>
+                    <option value={180}>180&deg;</option>
+                    <option value={270}>270&deg;</option>
+                  </select>
+                </label>
+              </div>
               <label className="flex cursor-pointer items-center gap-1.5">
                 <input
                   type="checkbox"
                   className="accent-amber-500"
-                  checked={filterBgRect}
-                  onChange={(e) => setFilterBgRect(e.target.checked)}
+                  checked={keepInnerGrouped}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    setKeepInnerGrouped(next);
+                    if (cadFile) {
+                      runCadPreview(cadFile, stitchTolMm, next);
+                    }
+                  }}
                 />
-                Filter SVG bg &lt;rect&gt;
-              </label>
-              <label className="flex items-center gap-1">
-                Grain&deg;:
-                <select
-                  value={cadGrainAngle}
-                  onChange={(e) =>
-                    setCadGrainAngle(Number(e.target.value) as RotationDeg)
-                  }
-                  className="rounded border border-[var(--wn-border)] bg-[var(--wn-bg-elevated)] px-1.5 py-0.5 font-mono text-[var(--wn-text)]"
-                >
-                  <option value={0}>0&deg;</option>
-                  <option value={90}>90&deg;</option>
-                  <option value={180}>180&deg;</option>
-                  <option value={270}>270&deg;</option>
-                </select>
+                Keep inner shapes grouped (holes stay locked to outer part)
               </label>
             </div>
+
+            {openContourGapMm !== null && cadFile && (
+              <div className="rounded-md border border-rose-500/40 bg-rose-500/10 p-2.5 text-xs">
+                <div className="font-semibold text-rose-300">
+                  Open contour detected ({openContourGapMm.toFixed(3)} mm gap)
+                </div>
+                <div className="mt-1 text-[11px] text-[var(--wn-text-muted)]">
+                  Default strict stitch is 0.05 mm. Join open contours manually:
+                </div>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {([0.05, 0.2, 0.5] as const).map((tol) => (
+                    <button
+                      key={tol}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        setStitchTolMm(tol);
+                        runCadPreview(cadFile, tol, keepInnerGrouped, cadUnit);
+                      }}
+                      className={`rounded border px-2 py-1 font-mono text-[11px] font-semibold transition ${
+                        stitchTolMm === tol
+                          ? "border-amber-500 bg-amber-500 text-slate-950"
+                          : "border-[var(--wn-border-strong)] bg-[var(--wn-bg-panel)] text-[var(--wn-text)] hover:border-amber-500"
+                      }`}
+                    >
+                      Join &le; {tol.toFixed(2)} mm
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {cadPreview && (
               <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2">

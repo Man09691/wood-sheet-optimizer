@@ -300,11 +300,14 @@ def test_cancel_preserves_previous_valid_job(api_client, windows_arial_bold: Pat
     }
     first = client.post("/api/jobs/nest", headers=headers, json=req_base).json()
     first_id = first["job_id"]
-    for _ in range(40):
+    first_status = "running"
+    for _ in range(120):
         st = client.get(f"/api/jobs/{first_id}", headers=headers).json()
-        if st["job_status"] != "running":
+        first_status = st["job_status"]
+        if first_status != "running":
             break
         time.sleep(0.2)
+    assert first_status == "completed"
 
     # Start a heavier 10s job and cancel immediately
     heavy_parts = [dict(p, quantity=12) for p in parts]

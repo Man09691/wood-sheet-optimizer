@@ -77,9 +77,11 @@
         "bed_width_mm": { "type": "number", "exclusiveMinimum": 0 },
         "bed_height_mm": { "type": "number", "exclusiveMinimum": 0 },
         "bit_diameter_mm": { "type": "number", "minimum": 0 },
+        "extra_clearance_mm": { "type": ["number", "null"], "minimum": 0 },
         "clearance_mm": { "type": "number", "minimum": 0 },
         "margin_mm": { "type": "number", "minimum": 0 },
-        "small_part_threshold_cm2": { "type": "number", "minimum": 0 }
+        "small_part_threshold_cm2": { "type": "number", "minimum": 0 },
+        "nest_direction": { "type": "string", "enum": ["auto", "along_x", "along_y"], "default": "auto" }
       },
       "additionalProperties": false
     },
@@ -89,10 +91,11 @@
       "properties": {
         "preset": { "type": "string", "enum": ["plywood_grain", "mdf_plain", "locked_zero"] },
         "thickness_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "rotation_step_deg": { "type": "integer", "enum": [180, 90, 15], "default": 90 },
         "allowed_rotations_deg": {
           "type": "array",
           "minItems": 1,
-          "items": { "type": "number", "enum": [0, 90, 180, 270] }
+          "items": { "type": "number", "multipleOf": 15, "minimum": 0, "maximum": 345 }
         }
       },
       "additionalProperties": false
@@ -163,6 +166,7 @@
             "oversize_part",
             "sheet_exceeds_bed",
             "cnc_clearance_below_bit",
+            "grain_rotation_conflict",
             "open_contour",
             "unreachable_feature",
             "missing_glyph",
@@ -239,7 +243,7 @@
         "sheet_index": { "type": "integer", "minimum": 0 },
         "x_mm": { "type": "number" },
         "y_mm": { "type": "number" },
-        "angle_deg": { "type": "number", "enum": [0, 90, 180, 270] },
+        "angle_deg": { "type": "number", "multipleOf": 15, "minimum": 0, "maximum": 345 },
         "mirror": { "type": "boolean", "const": false },
         "containment_depth": { "type": "integer", "minimum": 0 },
         "parent_placement_id": { "type": ["string", "null"] }
